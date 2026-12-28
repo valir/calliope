@@ -16,3 +16,4 @@ task 12 | Documentation | implementer (sonnet) | done
 reviewer | APPROVED, 7 minors: 6 to be fixed, a hanging mount goes to the report | reviewer | done
 GUI suite | whole, on 401e42c, three binaries at a time | orchestrator | done (88 of 88)
 fix round 1 | six review minors (fat_name shorter, drive line after an unplug, long names and emoji in "Last:", "/" in the record, log kind) | implementer (sonnet) | done
+flaky test | acceptance_server_levels read the server log before its last line had arrived (older than this branch); it now waits for it | orchestrator | done

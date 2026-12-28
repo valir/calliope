@@ -713,6 +713,15 @@ fn start_real(mode: &str, extra: &[&str]) -> RealServer {
 }
 
 impl RealServer {
+    /// `stem_gets` once the download of `last` is in the log: its line can arrive just after the
+    /// import has ended.
+    fn stem_gets_through(&self, last: &str) -> Vec<String> {
+        until("the last download in the server log", 10, || {
+            self.stem_gets().iter().any(|n| n == last)
+        });
+        self.stem_gets()
+    }
+
     /// stem names requested with GET /v1/jobs/<id>/stems/<name>
     fn stem_gets(&self) -> Vec<String> {
         self.log
@@ -959,7 +968,7 @@ fn old_server_without_the_key_downloads_and_checks_everything() {
     assert_eq!(a.phase, Phase::Saved, "{:?}", a.error);
     assert_eq!(outcome(&a), outcome(&b), "same result");
     assert_eq!(outcome(&a).0, ["vocals", "drums", "bass", "guitar"]);
-    let mut got = old.stem_gets();
+    let mut got = old.stem_gets_through("other");
     got.sort();
     assert_eq!(
         got,
@@ -967,7 +976,7 @@ fn old_server_without_the_key_downloads_and_checks_everything() {
         "old server: all 6 downloaded"
     );
     assert_eq!(
-        new.stem_gets(),
+        new.stem_gets_through("guitar"),
         ["vocals", "drums", "bass", "guitar"],
         "new server: piano/other never downloaded"
     );
@@ -1235,7 +1244,10 @@ fn real_server_sparse_never_serves_piano_or_other() {
     let rig = Rig::new(false);
     let done = import_with(&rig, &server.url);
     assert_eq!(done.phase, Phase::Saved, "{:?}", done.error);
-    assert_eq!(server.stem_gets(), ["vocals", "drums", "bass", "guitar"]);
+    assert_eq!(
+        server.stem_gets_through("guitar"),
+        ["vocals", "drums", "bass", "guitar"]
+    );
     assert_eq!(
         outcome(&done).1,
         [("piano".to_string(), 0), ("other".to_string(), 9_500)]
@@ -1254,7 +1266,10 @@ fn real_server_boundary_drops_14_9_and_9_5_seconds_unseen_and_keeps_15_0() {
         outcome(&done).1,
         [("piano".to_string(), 9_500), ("other".to_string(), 14_900)]
     );
-    assert_eq!(server.stem_gets(), ["vocals", "drums", "bass", "guitar"]);
+    assert_eq!(
+        server.stem_gets_through("guitar"),
+        ["vocals", "drums", "bass", "guitar"]
+    );
 }
 
 #[test]
@@ -1274,8 +1289,8 @@ fn real_server_undecodable_stem_is_kept_and_downloaded() {
             .collect::<Vec<_>>(),
         ["other"]
     );
-    assert!(server.stem_gets().contains(&"piano".to_string()));
-    assert!(!server.stem_gets().contains(&"other".to_string()));
+    let gets = server.stem_gets_through("piano");
+    assert!(!gets.contains(&"other".to_string()));
 }
 
 /// A separator that copies six pre-built long stems.
