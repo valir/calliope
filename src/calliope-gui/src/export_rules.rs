@@ -251,6 +251,60 @@ pub fn tascam_file_name(title: &str, band: &str, number: usize, fallback: &str) 
     format!("{stem} - loop {number}.wav")
 }
 
+/// Turns any text into ONE FAT-safe folder or file name (without extension): `sanitize_component`
+/// first, then dots and whitespace stripped from both ends, then a `_` after a reserved Windows
+/// device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9), alone or followed by a dot and more text.
+pub fn fat_name(s: &str) -> String {
+    // Step 2: remove all dots and whitespace from both ends (mixed too, like "a. .").
+    let t = sanitize_component(s);
+    let is_edge = |c: char| c == '.' || c.is_whitespace();
+    let start = t
+        .char_indices()
+        .find(|(_, c)| !is_edge(*c))
+        .map_or(t.len(), |(i, _)| i);
+    let end = t
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !is_edge(*c))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    if start >= end {
+        return String::new();
+    }
+    let mut out = t[start..end].to_string();
+    // Step 3: reserved device names, in any case, alone or with a dot and more text after.
+    let lower = out.to_lowercase();
+    let mut reserved_at: Option<usize> = None;
+    for name in ["con", "prn", "aux", "nul"] {
+        if let Some(rest) = lower.strip_prefix(name) {
+            let after = rest.trim_start();
+            if after.is_empty() || after.starts_with('.') {
+                reserved_at = Some(name.len());
+                break;
+            }
+        }
+    }
+    if reserved_at.is_none() {
+        for prefix in ["com", "lpt"] {
+            if let Some(rest) = lower.strip_prefix(prefix) {
+                // Only COM1 to COM9 and LPT1 to LPT9; COM0 and COM10 stay as they are.
+                if let Some(&digit) = rest.as_bytes().first() {
+                    if digit.is_ascii_digit() && digit != b'0' {
+                        let after = rest[1..].trim_start();
+                        if after.is_empty() || after.starts_with('.') {
+                            reserved_at = Some(prefix.len() + 1);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(at) = reserved_at {
+        out.insert(at, '_');
+    }
+    out
+}
+
 // ---- 2.4: ffprobe, output format, tags, encoders ----
 
 #[derive(Debug, Clone, PartialEq)]
@@ -645,6 +699,41 @@ mod tests {
         assert!(a.ends_with(" - loop 12.wav"), "{a}");
         assert_ne!(a, b);
         assert!(a.len() <= 200 && a.starts_with('é'), "{}", a.len());
+    }
+
+    #[test]
+    fn fat_names() {
+        for (text, want) in [
+            ("Song", "Song"),
+            ("  Two words  ", "Two words"),
+            ("AC/DC: live?", "AC_DC_ live_"),
+            ("a\\b<c>d\"e|f*g\th", "a_b_c_d_e_f_g_h"),
+            ("Motörhead", "Motörhead"),
+            ("R.E.M.", "R.E.M"),
+            ("...And Justice", "And Justice"),
+            ("a. .", "a"),
+            (". .x", "x"),
+            (".", ""),
+            ("..", ""),
+            (". ..", ""),
+            ("   ", ""),
+            ("", ""),
+            ("../../etc", "_.._etc"),
+            ("AUX", "AUX_"),
+            ("con", "con_"),
+            ("nul.live", "nul_.live"),
+            ("Con .x", "Con_ .x"),
+            ("com1", "com1_"),
+            ("LPT9", "LPT9_"),
+            ("com0", "com0"),
+            ("COM10", "COM10"),
+            ("Aux Raus", "Aux Raus"),
+            ("Console", "Console"),
+        ] {
+            assert_eq!(fat_name(text), want, "{text:?}");
+        }
+        // 300 bytes: cut to 75 at most, between two characters.
+        assert_eq!(fat_name(&"é".repeat(150)), "é".repeat(37));
     }
 
     #[test]
