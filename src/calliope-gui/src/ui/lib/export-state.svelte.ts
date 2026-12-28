@@ -55,7 +55,7 @@ let pending: ExportEvent[] = [];
 let startedBase: { kind: 'rc5' | 'rc500'; base: string } | null = null;
 
 type LooperKind = 'rc5' | 'rc500';
-const isLooper = (k: ExportKind): k is LooperKind => k === 'rc5' || k === 'rc500';
+const isLooper = (k: ExportSnapshot['target']): k is LooperKind => k === 'rc5' || k === 'rc500';
 
 function setQuick(kind: LooperKind, v: string | null): void {
   if (kind === 'rc5') {
@@ -163,7 +163,8 @@ export function applyEvent(e: ExportEvent): void {
     void frontendLog(`export done path=${e.path}`);
     mergeTracks(e.root, e.records ?? []);
     // Only the track the pane shows needs its info reloaded; another one is loaded when selected.
-    if (targetId === s.id) void loadInfo(s.id, true);
+    // A Tascam export records nothing, so it changes no info and no box.
+    if (s.target !== 'tascam' && targetId === s.id) void loadInfo(s.id, true);
     if (isLooper(s.target) && startedBase !== null && startedBase.kind === s.target) {
       setQuick(s.target, startedBase.base);
     }
@@ -188,21 +189,28 @@ function takeSnapshot(snap: ExportSnapshot): void {
   for (const e of early) applyEvent(e);
 }
 
-async function start(plan: ExportPlan, kind: ExportKind): Promise<void> {
-  ex.message = '';
-  startedBase = isLooper(kind) ? { kind, base: plan.base } : null;
+/** Starts a planned job and follows it in `ex.snap`; returns the error text when it did not start. */
+export async function launch(plan: ExportPlan): Promise<string | null> {
   ex.snap = null;
   pending = [];
   try {
-    const snap = await startExport(plan.token, plan.exists, applyEvent);
-    takeSnapshot(snap);
+    takeSnapshot(await startExport(plan.token, plan.exists, applyEvent));
+    return null;
   } catch (e) {
-    ex.message = String(e);
-    void frontendLog(`export failed message=${ex.message}`);
-    if (isLooper(kind)) {
-      setQuick(kind, null);
-      startedBase = null;
-    }
+    return String(e);
+  }
+}
+
+async function start(plan: ExportPlan, kind: ExportKind): Promise<void> {
+  ex.message = '';
+  startedBase = isLooper(kind) ? { kind, base: plan.base } : null;
+  const error = await launch(plan);
+  if (error === null) return;
+  ex.message = error;
+  void frontendLog(`export failed message=${ex.message}`);
+  if (isLooper(kind)) {
+    setQuick(kind, null);
+    startedBase = null;
   }
 }
 

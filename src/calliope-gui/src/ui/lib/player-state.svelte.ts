@@ -121,6 +121,7 @@ export function resetPlayer(): void {
   generation++;
   sessionOpen = false;
   key = undefined;
+  loopPending = Promise.resolve();
   pl.status = 'inactive';
   pl.trackId = null;
   resetFields();
@@ -449,9 +450,14 @@ export async function setBpm(bpm: number): Promise<void> {
   );
 }
 
+/** Resolves when every loop command sent so far has answered. */
+let loopPending: Promise<unknown> = Promise.resolve();
+
+export const loopSettled = (): Promise<unknown> => loopPending;
+
 export async function loop(action: LoopAction): Promise<void> {
   const name = action.kind === 'mark' ? `mark-${action.edge}` : action.kind;
-  await snapshotCall(
+  const call = snapshotCall(
     'player_loop',
     (id) => playerLoop(id, action),
     (s) => {
@@ -459,6 +465,8 @@ export async function loop(action: LoopAction): Promise<void> {
       return `player loop ${name} index=${s.current_loop ?? 'none'} count=${s.loops.length} complete=${!!cur && cur.end !== null} end=${cur?.end_ms ?? 'none'}`;
     },
   );
+  loopPending = Promise.all([loopPending, call]);
+  await call;
 }
 
 // Seek coalescing: one call in flight; while it runs only the latest value is kept.

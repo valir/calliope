@@ -56,6 +56,8 @@ describe('texts', () => {
       .toBe('Written to /r/ROLAND/WAVE/007_1/007_1.wav. Eject the RC-5 before unplugging it.');
     expect(resultText(snap({ phase: 'done', target: 'rc500', path: '/r/ROLAND/WAVE/007_2/007_2.WAV' })))
       .toBe('Written to /r/ROLAND/WAVE/007_2/007_2.WAV. Eject the RC-500 before unplugging it.');
+    expect(resultText(snap({ phase: 'done', target: 'tascam', path: '/t/MUSIC/practice/a.wav' })))
+      .toBe('Written to /t/MUSIC/practice/a.wav. Eject the Tascam before you unplug it.');
     expect(resultText(snap({ phase: 'failed', message: 'disk full' }))).toBe('Export failed: disk full');
     expect(resultText(snap({ phase: 'cancelled' }))).toBe('Export cancelled; nothing was written.');
     expect(resultText(snap())).toBe('');

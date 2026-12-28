@@ -7,3 +7,4 @@ task 4 | The Tascam kind in the job | implementer (sonnet) | done
 task 5 | Commands | implementer (sonnet) | done
 task 6 | Register the two commands | local (qwen4, exact, no fixes needed) | done
 task 7 | Headless acceptance tests | implementer (sonnet) | done
+task 8 | Frontend state | implementer (sonnet) | done

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import {
-  cancelExport, chooseRc5Folder, chooseRc500Folder, exportInfo, getExport, prepareExport, setSlowCountIn, startExport, watchExport, type ExportEvent,
+  cancelExport, chooseTascamFolder, prepareLoopExport, chooseRc5Folder, chooseRc500Folder, exportInfo, getExport, prepareExport, setSlowCountIn, startExport, watchExport, type ExportEvent,
 } from './ipc';
 
 afterEach(() => clearMocks());
@@ -38,6 +38,14 @@ describe('export ipc wrappers', () => {
     expect(Object.keys(calls[10][1])).toEqual(['events']);
     expect(calls[11][1]).toEqual({ id: 't1', on: true });
     for (const i of [7, 10]) expect(JSON.stringify(calls[i][1].events)).toMatch(/^"__CHANNEL__:\d+"$/);
+  });
+
+  it('send the loop export commands', async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => { calls.push([cmd, args]); return null; });
+    expect(await prepareLoopExport('t1')).toBeNull();
+    expect(await chooseTascamFolder()).toBeNull();
+    expect(calls).toEqual([['prepare_loop_export', { id: 't1' }], ['choose_tascam_folder', {}]]);
   });
 
   it('delivers channel messages to the onEvent callback', async () => {

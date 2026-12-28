@@ -42,7 +42,8 @@ export function resultText(snap: ExportSnapshot | null): string {
       return (
         `Written to ${snap.path}.` +
         (snap.target === 'rc5' ? ' Eject the RC-5 before unplugging it.' : '') +
-        (snap.target === 'rc500' ? ' Eject the RC-500 before unplugging it.' : '')
+        (snap.target === 'rc500' ? ' Eject the RC-500 before unplugging it.' : '') +
+        (snap.target === 'tascam' ? ' Eject the Tascam before you unplug it.' : '')
       );
     case 'failed':
       return `Export failed: ${snap.message ?? 'unknown error'}`;

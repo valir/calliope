@@ -12,6 +12,7 @@ export interface Settings {
   rc5_memory?: number | null;
   rc500_dir?: string | null;
   rc500_memory?: number | null;
+  tascam_dir?: string | null;
 }
 
 export const appVersion = (): Promise<string> => invoke<string>('app_version');
@@ -569,7 +570,8 @@ export interface ExportSnapshot {
   job: string;
   id: string;
   title: string;
-  target: ExportKind;
+  /** 'tascam' is a Player loop export; it is not an `ExportKind`, so the Export view cannot request it. */
+  target: ExportKind | 'tascam';
   path: string;
   phase: ExportPhase;
   progress: number;
@@ -601,6 +603,11 @@ export const setSlowCountIn = (id: string, on: boolean): Promise<ExportInfo> =>
 /** The "Change..." dialog of the RC-5 folder: the accepted folder, or null when cancelled. */
 export const chooseRc5Folder = (): Promise<string | null> => invoke<string | null>('choose_rc5_folder');
 export const chooseRc500Folder = (): Promise<string | null> => invoke<string | null>('choose_rc500_folder');
+/** Plans the export of the Player's current loop to the Tascam; null when the folder dialog is cancelled. */
+export const prepareLoopExport = (id: string): Promise<ExportPlan | null> =>
+  invoke<ExportPlan | null>('prepare_loop_export', { id });
+/** Picks the Tascam drive without exporting: the accepted folder, or null when cancelled. */
+export const chooseTascamFolder = (): Promise<string | null> => invoke<string | null>('choose_tascam_folder');
 export const startExport = (
   token: string,
   overwrite: boolean,
