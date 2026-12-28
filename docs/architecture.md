@@ -2178,3 +2178,43 @@ taller; the placeholder absorbs it (110 to 57 px, minimum 40.5), and Playback do
 
 Alternatives: Loops full width with Sections unchanged (scrolls by about 91 px); a narrower Sections beside Loops (its
 buttons do not fit); Playback on one line (about 1250 px needed); smaller buttons (read and used from 1-2 m).
+
+### 2026-12-28: Tascam: a whole track and a loop are two export kinds, `tascam` and `tascam-loop`   (feature: gui-export-tascam; plan §2.2, 2.7)
+Amends "The loop export is a kind of the export job" (same day), where `ExportKind::Tascam` meant one loop.
+- **Names:** the loop kind becomes `TascamLoop` (`"tascam-loop"`); `Tascam` (`"tascam"`) is the whole track, so that the kind, the
+  record key `exports.tascam`, the Library row and the target request agree. `is_tascam()` covers what both share (drive check,
+  WAV, created folders). What is special to a loop (mono at full level, the length check) hangs on the plan's `take`, not on the kind.
+- **What each view shows:** the result only in the view that started the export. A running Tascam export of either kind shows
+  progress and Cancel in both views; the other kinds only disable the Player's button.
+- **Audio:** a track on the Tascam is byte-identical to its RC-5 export, count-in and slow switch included. A mono source therefore
+  goes through `-ac 2`, 3 dB below the Player's loop export.
+
+Alternatives: a new name for the track kind (needs a mapping to the record and the types everywhere); a flag beside the kind
+(silently wrong where it is forgotten).
+
+### 2026-12-28: Names and folders on a FAT drive: `fat_name`, reuse by case at each level, remove only what this job made   (feature: gui-export-tascam; plan §2.3-2.4)
+- **Names:** a folder or file name on a device goes through `export_rules::fat_name`: `sanitize_component`, no dots or spaces at the
+  ends, `_` after reserved device names, empty for `.` and `..` (the caller has a fallback). Existing names (MP3/OGG, loops,
+  Library folder export) keep `sanitize_component`, so no file changes its name.
+- **Reuse:** `child_dir(parent, name)` lists the folder: exact name, else a folder equal ignoring case, else a new one. Used at each
+  level (`practice`; `backing`, band, album).
+- **Clean-up:** a job remembers a folder only when its own `create_dir` succeeded, and removes those with `remove_dir`, deepest
+  first, never recursively. A folder that existed or got other content stays.
+- **Path:** `MUSIC/backing/<Band>/<Album>/<NN - Title>.wav`; the number only with an album. Two tracks at the same path are left to
+  the overwrite question.
+
+### 2026-12-28: `tascam_dir` is the one Tascam drive for both views; the export record keeps the path on the drive   (feature: gui-export-tascam; plan §2.5-2.6)
+- **Drive:** the Player and the Export view use the same setting and the same Rust helper (remembered and passes the check: no
+  dialog; else the dialog). `export_info` returns the drive in use, checked at that moment. The view reloads it at each visit and
+  track, so there is no copy to keep in step.
+- **Record:** `exports.tascam = {path, at}` with the path **relative** to the drive (`MUSIC/backing/...`), unlike the absolute MP3/OGG
+  paths: a mount point does not identify a drive. An absolute path is read as "no entry". `revision` ignores it and older
+  builds keep it. Other tracks' records are not cleared (that is for memories, RC-5 / RC-500).
+
+Alternatives: a quick folder per visit as for the RC-5 (the spec wants no dialog after a restart); the absolute path.
+
+### 2026-12-28: Export view: Tascam beside a shared MP3 / OGG column   (feature: gui-export-tascam; plan §2.8; spec requirement 11)
+The second row of the "Export..." group is Tascam | MP3 and OGG, their "Last:" lines under the two buttons. It is about 50 px higher
+than before; tighter gaps between the blocks pay for most of it. About 16 px are left at 1280x800 with every line shown and the
+count-in text on two lines, so **a sixth destination needs another layout** (a list or tabs). Alternatives: a full-width Tascam
+row (scrolls by about 42 px); three narrow columns ("Last:" on five lines); smaller buttons (used from 1-2 m).
