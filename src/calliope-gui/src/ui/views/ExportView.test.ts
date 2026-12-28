@@ -973,6 +973,41 @@ describe('Export view', () => {
       await waitFor(() => expect(drive()).toBe('To: /run/media/u/OTHER'));
     });
 
+    it('loads the drive again when the start is refused or the job fails, keeping the message and the boxes', async () => {
+      info = { ...info, tascam_dir: DIR };
+      plan = { token: 'tok', path: FILE, exists: false, base: DIR };
+      await renderWithTrack();
+      const result = () => screen.getByTestId('export-result').textContent;
+      const memory = () => (screen.getByLabelText('Memory', { selector: '#export-memory' }) as HTMLInputElement);
+      await fireEvent.input(memory(), { target: { value: '42' } });
+      // Unplugged between the plan and the start.
+      startError = 'The drive is gone';
+      info = { ...info, tascam_dir: null };
+      await fireEvent.click(btn('to Tascam'));
+      await waitFor(() => expect(drive()).toBeNull());
+      expect(result()).toBe('Export failed: The drive is gone');
+      expect(memory().value).toBe('42');
+      // Unplugged while the job runs; the failure stays even when the info cannot be read.
+      startError = null;
+      for (const error of [null, 'no info']) {
+        info = { ...info, tascam_dir: DIR };
+        await fireEvent.click(btn('to Tascam'));
+        await waitFor(() => expect(names().filter((n) => n === 'start_export')).toHaveLength(error ? 3 : 2));
+        await waitFor(() => expect(drive()).toBe(`To: ${DIR}`));
+        info = { ...info, tascam_dir: null };
+        infoError = error;
+        const before = infoCalls();
+        send({ phase: 'failed', message: 'Cannot write' });
+        await waitFor(() => expect(infoCalls()).toBe(before + 1));
+        await tick();
+        expect(result()).toBe('Export failed: Cannot write');
+        if (!error) {
+          await waitFor(() => expect(drive()).toBeNull());
+          expect(memory().value).toBe('42');
+        }
+      }
+    });
+
     it('asks before replacing, then shows the done text and the refreshed "Last:" line', async () => {
       info = { ...info, tascam_dir: DIR };
       plan = { token: 'tok', path: FILE, exists: true, base: DIR };

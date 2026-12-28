@@ -15,3 +15,4 @@ task 11 | GUI test and visual review | implementer (sonnet) | done; export_mp3_a
 task 12 | Documentation | implementer (sonnet) | done
 reviewer | APPROVED, 7 minors: 6 to be fixed, a hanging mount goes to the report | reviewer | done
 GUI suite | whole, on 401e42c, three binaries at a time | orchestrator | done (88 of 88)
+fix round 1 | six review minors (fat_name shorter, drive line after an unplug, long names and emoji in "Last:", "/" in the record, log kind) | implementer (sonnet) | done

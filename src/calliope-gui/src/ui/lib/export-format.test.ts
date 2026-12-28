@@ -130,12 +130,26 @@ describe('export info texts', () => {
     expect(lastText('tascam', { ...last, tascam: { path: 'MUSIC/BACKING/S.wav', at: '' } })).toBe('Last: MUSIC/BACKING/S.wav');
     expect(lastText('tascam', last)).toBe('');
   });
-  it('shortPath cuts the folder, never the file name', () => {
+  it('shortPath cuts the folder first', () => {
     expect(shortPath('/a/b.mp3', 8)).toBe('/a/b.mp3');
     expect(shortPath('/home/me/music/b.mp3', 14)).toBe('/home/m…/b.mp3');
     expect(shortPath('/home/me/music/b.mp3', 14)).toHaveLength(14);
-    expect(shortPath('/home/a very long name.mp3', 10)).toBe('…/a very long name.mp3');
-    expect(shortPath('no folder at all.mp3', 5)).toBe('no folder at all.mp3');
+  });
+  it('shortPath then cuts the end of the stem, keeping the extension, within max', () => {
+    expect(shortPath('/home/a very long name.mp3', 16)).toBe('…/a very lo….mp3');
+    expect(shortPath('/home/a very long name.mp3', 16)).toHaveLength(16);
+    expect(shortPath('no folder at all.mp3', 10)).toBe('no fo….mp3');
+    expect(shortPath('/x/.a very long hidden name', 10)).toBe('…/.a very…');
+    expect(shortPath('/x/a.very long extension', 10)).toBe('…/a.very …');
+    expect(shortPath('/home/a very long name.mp3', 5)).toBe('…/a …');
+    const long = `/music/${'A very long name '.repeat(6)}.mp3`;
+    const short = lastShort('mp3', { ...last, mp3: { path: long, at: '2026-10-24T18:32:00Z' } });
+    expect(short).toBe(`Last: …/${'A very long name '.repeat(3).slice(0, 43)}….mp3, 2026-10-24`);
+  });
+  it('shortPath never leaves half of a surrogate pair', () => {
+    // The cut in the folder part, then the one in the stem.
+    expect(shortPath('/ab🎸cd/efgh/b.mp3', 11)).toBe('/ab…/b.mp3');
+    expect(shortPath('/x/ab🎸cdefgh.mp3', 10)).toBe('…/ab….mp3');
   });
   it('lastShort keeps the file name and the date of a long path', () => {
     const path = '/home/player/Music/Backing tracks/For the looper/2026/The Example Band - Stem Mix.mp3';

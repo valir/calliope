@@ -268,54 +268,18 @@ pub fn tascam_file_name(title: &str, band: &str, number: usize, fallback: &str) 
 /// first, then dots and whitespace stripped from both ends, then a `_` after a reserved Windows
 /// device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9), alone or followed by a dot and more text.
 pub fn fat_name(s: &str) -> String {
-    // Step 2: remove all dots and whitespace from both ends (mixed too, like "a. .").
-    let t = sanitize_component(s);
-    let is_edge = |c: char| c == '.' || c.is_whitespace();
-    let start = t
-        .char_indices()
-        .find(|(_, c)| !is_edge(*c))
-        .map_or(t.len(), |(i, _)| i);
-    let end = t
-        .char_indices()
-        .rev()
-        .find(|(_, c)| !is_edge(*c))
-        .map_or(0, |(i, c)| i + c.len_utf8());
-    if start >= end {
-        return String::new();
+    let safe = sanitize_component(s);
+    let name = safe.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let device = name.split('.').next().unwrap_or("").trim_end();
+    let upper = device.to_ascii_uppercase();
+    let numbered = upper.len() == 4
+        && (upper.starts_with("COM") || upper.starts_with("LPT"))
+        && matches!(upper.as_bytes()[3], b'1'..=b'9');
+    if numbered || matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        format!("{device}_{}", &name[device.len()..])
+    } else {
+        name.to_string()
     }
-    let mut out = t[start..end].to_string();
-    // Step 3: reserved device names, in any case, alone or with a dot and more text after.
-    let lower = out.to_lowercase();
-    let mut reserved_at: Option<usize> = None;
-    for name in ["con", "prn", "aux", "nul"] {
-        if let Some(rest) = lower.strip_prefix(name) {
-            let after = rest.trim_start();
-            if after.is_empty() || after.starts_with('.') {
-                reserved_at = Some(name.len());
-                break;
-            }
-        }
-    }
-    if reserved_at.is_none() {
-        for prefix in ["com", "lpt"] {
-            if let Some(rest) = lower.strip_prefix(prefix) {
-                // Only COM1 to COM9 and LPT1 to LPT9; COM0 and COM10 stay as they are.
-                if let Some(&digit) = rest.as_bytes().first() {
-                    if digit.is_ascii_digit() && digit != b'0' {
-                        let after = rest[1..].trim_start();
-                        if after.is_empty() || after.starts_with('.') {
-                            reserved_at = Some(prefix.len() + 1);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Some(at) = reserved_at {
-        out.insert(at, '_');
-    }
-    out
 }
 
 /// `<base>/MUSIC/backing/<Band>/<Album>/<NN - Title>.wav`, the only place that knows where a

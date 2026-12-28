@@ -473,7 +473,7 @@ pub fn do_choose_tascam_folder(
     export: &ExportState,
     home: Option<PathBuf>,
 ) -> Result<Option<String>, String> {
-    do_choose_folder(ExportKind::TascamLoop, repo, settings, export, home)
+    do_choose_folder(ExportKind::Tascam, repo, settings, export, home)
 }
 
 fn do_choose_folder(
@@ -569,8 +569,14 @@ pub fn record_finished(lock: &dyn RepoLock, root: &Path, f: &Finished, at: &str)
                 .path
                 .strip_prefix(&f.base)
                 .ok()
-                .and_then(Path::to_str)
-                .map(|p| ExportEntry::Tascam { path: p.into() }),
+                .and_then(|p| {
+                    p.components()
+                        .map(|c| c.as_os_str().to_str())
+                        .collect::<Option<Vec<_>>>()
+                })
+                .map(|parts| ExportEntry::Tascam {
+                    path: parts.join("/"),
+                }),
             (ExportKind::Rc5, Some(memory), _) => Some(ExportEntry::Rc5 { memory }),
             (ExportKind::Rc5, None, _) => None,
             (ExportKind::Rc500, Some(memory), _) => {

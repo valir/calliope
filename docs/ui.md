@@ -430,8 +430,8 @@
   - **Result:** as for the other exports, "Written to <path>. Eject the Tascam before you unplug it."; an existing file
     is only replaced after the Yes/No question.
   - **"Last:" lines** of Tascam, MP3 and OGG take two lines at most. The Tascam's path is shown without
-    `MUSIC/backing/`. A path over 50 characters loses the end of its folder part, never its file name; the whole text is
-    the tooltip.
+    `MUSIC/backing/`. A path over 50 characters loses the end of its folder part and, when that is gone and it is still
+    too long, the end of the file's name before the extension; the whole text is the tooltip.
   - **Library:** a "Tascam" row after "RC-500", with the path on the drive (`MUSIC/backing/...`) and the time. The
     Tascam, MP3 and OGG rows are single-line read-only fields; a long value is cut at the right edge.
   - **Measured:** the button centres and overflow are in the gui-export-rc500 bullet.

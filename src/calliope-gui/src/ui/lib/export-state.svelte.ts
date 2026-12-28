@@ -114,7 +114,7 @@ export function isRunning(): boolean {
 }
 
 /** Loads the export info of a track (null clears it). `refill` replaces the Memory box text. */
-export async function loadInfo(id: string | null, refill = false): Promise<void> {
+export async function loadInfo(id: string | null, refill = false, keepMessage = false): Promise<void> {
   const seq = ++infoSeq;
   targetId = id;
   if (refill && id !== null) refillPending = true;
@@ -154,7 +154,7 @@ export async function loadInfo(id: string | null, refill = false): Promise<void>
   } catch (e) {
     if (seq !== infoSeq) return;
     ex.info = null;
-    ex.message = String(e);
+    if (!keepMessage) ex.message = String(e);
   }
 }
 
@@ -184,6 +184,7 @@ export function applyEvent(e: ExportEvent): void {
     s.message = e.message;
     void frontendLog(`export failed message=${e.message}`);
     if (isLooper(s.target)) setQuick(s.target, null);
+    if (s.target === 'tascam') reloadDrive(true);
   } else if (e.phase === 'cancelled' && isLooper(s.target)) {
     setQuick(s.target, null);
   }
@@ -220,15 +221,19 @@ async function start(plan: ExportPlan, kind: ExportKind): Promise<void> {
   if (error === null) return;
   ex.message = error;
   void frontendLog(`export failed message=${ex.message}`);
+  if (kind === 'tascam') reloadDrive(true);
   if (isLooper(kind)) {
     setQuick(kind, null);
     startedBase = null;
   }
 }
 
-/** After a Tascam export that was not planned: the drive may be gone. Loads the shown track's info. */
-function reloadDrive(): void {
-  if (targetId !== null) void loadInfo(targetId);
+/**
+ * After a Tascam export that was not planned, not started or failed: the drive may be gone. Loads the shown
+ * track's info; `keepMessage` keeps the export's failure on screen when that load fails too.
+ */
+function reloadDrive(keepMessage = false): void {
+  if (targetId !== null) void loadInfo(targetId, false, keepMessage);
 }
 
 export async function exportTo(kind: ExportKind, track: TrackRecord | null): Promise<void> {

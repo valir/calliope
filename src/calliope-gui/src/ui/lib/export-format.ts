@@ -107,13 +107,27 @@ export function exportRows(exports?: TrackExports): ExportRow[] {
 /** The longest path that leaves a "Last:" line with its date within two lines of the narrow column. */
 const LAST_PATH_MAX = 50;
 
-/** `path` within `max` characters when its file name allows it: the end of the folder part goes first. */
+/** The first `n` characters of `text`, one less rather than half of a surrogate pair. */
+const head = (text: string, n: number): string => text.slice(0, Math.max(0, n)).replace(/[\uD800-\uDBFF]$/, '');
+
+/**
+ * `path` within `max` characters: the end of the folder part goes first; when the folder is gone and that is not
+ * enough, the end of the file's stem, keeping the extension.
+ */
 export function shortPath(path: string, max: number): string {
   if (path.length <= max) return path;
   const cut = path.lastIndexOf('/');
-  if (cut < 0) return path;
-  const file = path.slice(cut);
-  return `${path.slice(0, Math.max(0, max - file.length - 1))}…${file}`;
+  const file = path.slice(cut + 1);
+  // What the folder part may keep beside `…/file`.
+  const room = max - file.length - 2;
+  if (cut >= 0 && room >= 0) return `${head(path, room)}…/${file}`;
+  const folder = cut < 0 ? '' : '…/';
+  const dot = file.lastIndexOf('.');
+  const ext = dot > 0 ? file.slice(dot) : '';
+  const stem = max - folder.length - ext.length - 1;
+  if (stem > 0) return `${folder}${head(file, stem)}…${ext}`;
+  // No room for any of the stem beside this extension: cut the end.
+  return `${head(folder + file, max - 1)}…`;
 }
 
 /** The "Last:" line under an export button, whole; '' when that kind was never exported. */
