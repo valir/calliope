@@ -182,6 +182,9 @@ Ctrl+L folds it to a narrow rail).
   is mounted, and the folder button next to it picks another one. The number is the one in the Loops box: it can
   change when loops are added or removed, and an existing file is only replaced after a question. Eject the
   Tascam before you unplug it.
+  To repeat a file on the DR-05XP: MENU > PLAY SETTING > REPEAT > 1 REPEAT, then start it from the main or the browse
+  screen. Playback started in the PB CONT screen stops at the end of the file: to change the speed, set it there,
+  go back to the main screen and start playback again; it then repeats at the new speed.
 * Speed (Playback pane): "-" and "+" change the speed in 5 % steps from 25 % to 200 % (keys "[" and "]"), the
   box takes a whole number, Reset returns to 100 %. The pitch stays the same, positions and loops stay in song
   time, and the metronome follows. With a tempo the pane shows the BPM being played. Speed training ("Train..."
