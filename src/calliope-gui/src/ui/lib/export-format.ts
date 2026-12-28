@@ -104,13 +104,28 @@ export function exportRows(exports?: TrackExports): ExportRow[] {
   return rows;
 }
 
-/** The "Last:" line under an export button; '' when that kind was never exported. */
-export function lastText(kind: ExportKind, last?: TrackExports | null): string {
+/** The longest path that leaves a "Last:" line with its date within two lines of the narrow column. */
+const LAST_PATH_MAX = 50;
+
+/** `path` within `max` characters when its file name allows it: the end of the folder part goes first. */
+export function shortPath(path: string, max: number): string {
+  if (path.length <= max) return path;
+  const cut = path.lastIndexOf('/');
+  if (cut < 0) return path;
+  const file = path.slice(cut);
+  return `${path.slice(0, Math.max(0, max - file.length - 1))}…${file}`;
+}
+
+/** The "Last:" line under an export button, whole; '' when that kind was never exported. */
+export function lastText(kind: ExportKind, last?: TrackExports | null, max = Infinity): string {
   const e = last?.[kind];
   if (!e) return '';
   // All of the Tascam's files are in MUSIC/backing: leaving it out saves a line.
-  const path = 'path' in e ? e.path.replace(/^MUSIC\/backing\//, '') : '';
+  const path = 'path' in e ? shortPath(e.path.replace(/^MUSIC\/backing\//, ''), max) : '';
   const what = 'track' in e ? `memory ${e.memory}, track ${e.track}` : 'memory' in e ? `memory ${e.memory}` : path;
   const day = formatDay(e.at);
   return day ? `Last: ${what}, ${day}` : `Last: ${what}`;
 }
+
+/** `lastText` with a long path shortened, as the pane shows it (the whole text is its tooltip). */
+export const lastShort = (kind: ExportKind, last?: TrackExports | null): string => lastText(kind, last, LAST_PATH_MAX);

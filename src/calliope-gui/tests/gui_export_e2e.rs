@@ -66,19 +66,22 @@ fn target_line(app: &mut App, id: &str, kind: &str) -> String {
 }
 
 // Buttons at 1280x800 (window coordinates).
-const BTN_RC5: (i32, i32) = (739, 308);
-// The four exports form a two-column grid at 1280x800 (RC-5, RC-500 / MP3, OGG); the numbers
+const BTN_RC5: (i32, i32) = (739, 290);
+// The five exports form a two-column grid at 1280x800 (RC-5, RC-500 / Tascam, MP3 and OGG); the numbers
 // are the centres from the pane's `export geometry` log line (guarded in `export_view_buttons`).
-const BTN_MP3: (i32, i32) = (739, 488);
-const BTN_OGG: (i32, i32) = (1045, 488);
-const MEMORY_BOX: (i32, i32) = (761, 358);
+const BTN_MP3: (i32, i32) = (1026, 472);
+const BTN_OGG: (i32, i32) = (1174, 472);
+const BTN_TASCAM: (i32, i32) = (739, 472);
+// Only there with a Tascam drive in use.
+const TASCAM_CHANGE: (i32, i32) = (885, 472);
+const MEMORY_BOX: (i32, i32) = (761, 340);
 // The slow count-in switch, in the row under the count-in line.
-const SLOW_SWITCH: (i32, i32) = (655, 216);
+const SLOW_SWITCH: (i32, i32) = (655, 202);
 // The RC-500 block: the button, its Memory box and the two Track radios.
-const BTN_RC500: (i32, i32) = (1045, 308);
-const RC500_MEMORY_BOX: (i32, i32) = (1067, 358);
-const RC500_TRACK1: (i32, i32) = (1158, 295);
-const RC500_TRACK2: (i32, i32) = (1158, 322);
+const BTN_RC500: (i32, i32) = (1045, 290);
+const RC500_MEMORY_BOX: (i32, i32) = (1067, 340);
+const RC500_TRACK1: (i32, i32) = (1158, 277);
+const RC500_TRACK2: (i32, i32) = (1158, 304);
 
 /// The newest `export geometry` line (centres in window pixels) as name -> (x, y).
 fn geometry(app: &App) -> std::collections::BTreeMap<String, (i32, i32)> {
@@ -265,6 +268,7 @@ fn export_view_buttons() {
         ("track2", RC500_TRACK2),
         ("mp3", BTN_MP3),
         ("ogg", BTN_OGG),
+        ("tascam", BTN_TASCAM),
         ("slow", SLOW_SWITCH),
     ] {
         let got = g[name];
@@ -1305,6 +1309,200 @@ fn export_cancel_and_failure() {
         before,
         "the repository must not change"
     );
+    app.assert_no_real_audio();
+    app.no_csp_violation();
+}
+
+/// Scrolls the content at (940, 300) all the way down.
+fn scroll_to_end(wid: &str) {
+    let _ = std::process::Command::new("xdotool")
+        .args(["mousemove", "--window", wid, "940", "300"])
+        .status();
+    for _ in 0..8 {
+        let _ = std::process::Command::new("xdotool")
+            .args(["click", "5"])
+            .status();
+    }
+    settle();
+}
+
+/// A drive in a temp folder, so that its path is about as long as a real mount point.
+fn drive(prefix: &str, root: &str) -> tempfile::TempDir {
+    let d = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
+    std::fs::create_dir(d.path().join(root)).unwrap();
+    d
+}
+
+#[test]
+#[ignore]
+fn export_tascam_flow() {
+    if !ready() {
+        return;
+    }
+    let dirs = export_dirs("export_tascam_flow");
+    // The fullest pane: every destination exported before, and a first beat, which makes the
+    // count-in text take two lines.
+    let at = "2026-12-28T12:00:00Z";
+    let mut j = track_json(&dirs, EX_STEM);
+    let music = "/home/player/Music/The Example Band - Stem Mix";
+    j["exports"] = serde_json::json!({
+        "rc5": {"memory": 3, "at": at},
+        "rc500": {"memory": 8, "track": 1, "at": at},
+        "mp3": {"path": format!("{music}.mp3"), "at": at},
+        "ogg": {"path": format!("{music}.ogg"), "at": at},
+    });
+    std::fs::write(
+        dirs.track_json(EX_STEM),
+        serde_json::to_vec_pretty(&j).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dirs.track_dir(EX_STEM).join("player.json"),
+        serde_json::json!({"schema_version": 7, "tempo": {"beats_per_bar": 4,
+            "segments": [{"start_ms": 2300.0, "found_ms": 2300.0, "bpm": 120.0}]}})
+        .to_string(),
+    )
+    .unwrap();
+    let snap = |d: &Dirs| {
+        let mut m = snapshot_except_exports(&d.repo());
+        m.retain(|k, _| !k.ends_with("player.json"));
+        m
+    };
+    let before = snap(&dirs);
+
+    let rc5_drive = drive("calliope-RC5-", "ROLAND");
+    let rc500_drive = drive("calliope-RC500-", "ROLAND");
+    let tascam = drive("calliope-DR05-", "MUSIC");
+    let ts = tascam.path().display().to_string();
+    let ans = answers(
+        &dirs,
+        &[
+            format!("export-rc5 {}", rc5_drive.path().display()),
+            format!("export-rc500 {}", rc500_drive.path().display()),
+            format!("export-tascam {ts}"),
+        ],
+    );
+    let (mut app, wid) = start(&dirs, &ans, &[]);
+    pick(&mut app, &wid, "stem mix", EX_STEM);
+    target_line(&mut app, EX_STEM, "track");
+    wait_has(
+        &app,
+        &format!("export last-rc500 id={EX_STEM} memory=8 track=1"),
+        secs(10),
+    );
+    settle();
+
+    // The two-line count-in moves everything below it: the click points come from the log line.
+    let click = geometry(&app);
+
+    // The RC exports first, for their "To:" lines and "Change..." buttons.
+    press(&app, &wid, click["rc5"]);
+    wait_done(&mut app);
+    wait_has(&app, "calliope-ui: export quick dir=/", secs(10));
+    settle();
+    press(&app, &wid, click["rc500"]);
+    wait_done(&mut app);
+    wait_has(&app, "calliope-ui: export quick kind=rc500 dir=/", secs(10));
+    settle();
+
+    // 1. To the Tascam: one dialog, the file at its place, the same bytes as on the RC-5.
+    assert_eq!(geometry(&app).get("tascam_change"), None, "no drive yet");
+    press(&app, &wid, click["tascam"]);
+    app.wait_line(|l| l.contains("dialog start kind=export-tascam"), secs(10));
+    wait_done(&mut app);
+    wait_has(
+        &app,
+        &format!("calliope-ui: export drive dir={ts}"),
+        secs(10),
+    );
+    let target = tascam
+        .path()
+        .join("MUSIC/backing/The Example Band/Export Tests/03 - Stem Mix.wav");
+    let written = std::fs::read(&target).unwrap();
+    assert!(
+        written == std::fs::read(wav(rc5_drive.path(), 3)).unwrap(),
+        "the RC-5 audio"
+    );
+    wait_has(
+        &app,
+        &format!("calliope: export recorded id={EX_STEM} target=tascam path=MUSIC/backing/"),
+        secs(10),
+    );
+    // Let the pane reload the info, for the "Last:" line.
+    settle();
+    settle();
+
+    // 2. The layout with every line shown.
+    let g = geometry(&app);
+    let (button, change) = (g["tascam"], g["tascam_change"]);
+    assert!(
+        (change.0 - TASCAM_CHANGE.0).abs() <= 4 && (change.1 - button.1).abs() <= 4,
+        "Change... beside the button: constant x of {TASCAM_CHANGE:?}, measured {change:?} and {button:?}"
+    );
+    let lines = |app: &App| {
+        ["export layout overflow=", "export geometry"]
+            .map(|w| lines_with(app, w).pop().unwrap())
+            .join("\n")
+    };
+    let (o1280, _, h1280) = layout_values(&app);
+    let l1280 = lines(&app);
+    shot("export-tascam-1280");
+    let (_, _, h1024) = layout_at(&app, &wid, 1024, 640);
+    let l1024 = lines(&app);
+    shot("export-tascam-1024");
+    scroll_to_end(&wid);
+    shot("export-tascam-1024-end");
+    let _ = std::fs::write(
+        repo().join("target/gui-shots/export-tascam-layout.txt"),
+        format!("1280x800\n{l1280}\n1024x640\n{l1024}\n"),
+    );
+    assert!(o1280 == 0, "overflow {o1280} at 1280x800");
+    assert!(h1280 <= 0, "horizontal overflow {h1280} at 1280x800");
+    assert!(h1024 <= 0, "horizontal overflow {h1024} at 1024x640");
+    layout_at(&app, &wid, 1280, 800);
+
+    // 3. Again: no dialog, the overwrite question; Escape keeps the file.
+    let writing = app.count("export phase=writing");
+    press(&app, &wid, geometry(&app)["tascam"]);
+    app.wait_line(
+        |l| l.contains(&format!("dialog skipped kind=export-tascam dir={ts}")),
+        secs(10),
+    );
+    app.wait_line(
+        |l| l.contains("export prepare target=tascam result=plan exists=true"),
+        secs(10),
+    );
+    settle();
+    shot("export-tascam-confirm");
+    app.key(&wid, "Escape");
+    let l = app.wait_line(|l| l.contains("export confirm answer="), secs(10));
+    assert!(l.contains("answer=no"), "{l}");
+    settle();
+    assert!(
+        std::fs::read(&target).unwrap() == written,
+        "Escape keeps it"
+    );
+    assert_eq!(
+        app.count("export phase=writing"),
+        writing,
+        "nothing started"
+    );
+
+    // 4. The Library lists all five.
+    app.key(&wid, "alt+1");
+    app.wait_view("library");
+    wait_has(
+        &app,
+        &format!("track exports id={EX_STEM} rows=rc5,rc500,tascam,mp3,ogg"),
+        secs(10),
+    );
+    settle();
+    scroll_to_end(&wid);
+    shot("library-tascam-row");
+
+    assert_eq!(app.count("dialog start kind=export-tascam"), 1);
+    assert_eq!(app.count("e2e dialog script mismatch"), 0);
+    assert_eq!(snap(&dirs), before, "the repository must not change");
     app.assert_no_real_audio();
     app.no_csp_violation();
 }

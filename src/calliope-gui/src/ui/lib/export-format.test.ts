@@ -2,7 +2,7 @@ process.env.TZ = 'Europe/Bucharest';
 import { describe, expect, it } from 'vitest';
 import {
   BUSY_TEXT, CHECKING_TEXT, SELECT_TRACK_TEXT, confirmText, countInText, disabledReason, exportRows, exportTarget, formatDay, formatStamp,
-  lastText, progressText, resultText,
+  lastShort, lastText, progressText, resultText, shortPath,
 } from './export-format';
 import type { ExportInfo, ExportSnapshot, TrackRecord } from './ipc';
 
@@ -129,6 +129,22 @@ describe('export info texts', () => {
     expect(lastText('tascam', { ...last, tascam })).toBe('Last: B/A/03 - S.wav, 2026-10-24');
     expect(lastText('tascam', { ...last, tascam: { path: 'MUSIC/BACKING/S.wav', at: '' } })).toBe('Last: MUSIC/BACKING/S.wav');
     expect(lastText('tascam', last)).toBe('');
+  });
+  it('shortPath cuts the folder, never the file name', () => {
+    expect(shortPath('/a/b.mp3', 8)).toBe('/a/b.mp3');
+    expect(shortPath('/home/me/music/b.mp3', 14)).toBe('/home/m…/b.mp3');
+    expect(shortPath('/home/me/music/b.mp3', 14)).toHaveLength(14);
+    expect(shortPath('/home/a very long name.mp3', 10)).toBe('…/a very long name.mp3');
+    expect(shortPath('no folder at all.mp3', 5)).toBe('no folder at all.mp3');
+  });
+  it('lastShort keeps the file name and the date of a long path', () => {
+    const path = '/home/player/Music/Backing tracks/For the looper/2026/The Example Band - Stem Mix.mp3';
+    const long = { ...last, mp3: { path, at: '2026-10-24T18:32:00Z' } };
+    expect(lastShort('mp3', long)).toBe('Last: /home/player/Musi…/The Example Band - Stem Mix.mp3, 2026-10-24');
+    expect(lastText('mp3', long)).toBe(`Last: ${path}, 2026-10-24`);
+    expect(lastShort('rc5', last)).toBe(lastText('rc5', last));
+    expect(lastShort('mp3', last)).toBe(lastText('mp3', last));
+    expect(lastShort('mp3', undefined)).toBe('');
   });
   it('lastText', () => {
     expect(lastText('rc5', last)).toBe('Last: memory 7, 2026-10-24');

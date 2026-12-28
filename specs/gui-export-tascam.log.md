@@ -11,3 +11,4 @@ task 5 | The whole-track kind in the job | implementer (sonnet) | done
 task 10 | The pane | implementer (sonnet) | done, except its click positions in gui_export_e2e.rs: moved to task 11
 task 6 | Commands, the shared drive and the record | implementer (sonnet) | done
 task 7 | Headless acceptance tests | implementer (sonnet) | done
+task 11 | GUI test and visual review | implementer (sonnet) | done; export_mp3_and_ogg overflowed by 52 px with a very long folder: orchestrator shortens the folder in the "Last:" lines (two lines at most, whole text as tooltip)

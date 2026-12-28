@@ -13,7 +13,7 @@
     ex, answerConfirm, cancel, changeRc5Folder, changeRc500Folder, changeTascamDrive, exportTo, isRunning, loadInfo, setSlowCountIn,
   } from '$lib/export-state.svelte';
   import {
-    confirmText, countInText, disabledReason, exportTarget, lastText, progressText, resultText,
+    confirmText, countInText, disabledReason, exportTarget, lastShort, lastText, progressText, resultText,
   } from '$lib/export-format';
 
   const target = $derived(exportTarget(lib.treeFocus, selectedTrack()));
@@ -275,7 +275,7 @@
             >To: {ex.tascamDir}</p>
           {/if}
         </div>
-        <p class="min-h-10 min-w-0 break-all text-sm text-muted-foreground" data-testid="export-last-tascam">{lastText('tascam', info?.last)}</p>
+        <p class="line-clamp-2 min-h-10 min-w-0 break-all text-sm text-muted-foreground" title={lastText('tascam', info?.last) || undefined} data-testid="export-last-tascam">{lastShort('tascam', info?.last)}</p>
       </div>
       <div class="flex min-w-0 flex-col gap-1">
         <div class="flex gap-2">
@@ -283,8 +283,8 @@
           <Button class="h-11 min-w-0 flex-1" data-testid="export-ogg-button" {disabled} onclick={() => void exportTo('ogg', track)}>OGG file</Button>
         </div>
         <div class="flex min-h-[5.25rem] min-w-0 flex-col gap-1">
-          <p class="min-w-0 break-all text-sm text-muted-foreground empty:hidden" data-testid="export-last-mp3">{lastText('mp3', info?.last)}</p>
-          <p class="min-w-0 break-all text-sm text-muted-foreground empty:hidden" data-testid="export-last-ogg">{lastText('ogg', info?.last)}</p>
+          <p class="line-clamp-2 min-w-0 break-all text-sm text-muted-foreground empty:hidden" title={lastText('mp3', info?.last) || undefined} data-testid="export-last-mp3">{lastShort('mp3', info?.last)}</p>
+          <p class="line-clamp-2 min-w-0 break-all text-sm text-muted-foreground empty:hidden" title={lastText('ogg', info?.last) || undefined} data-testid="export-last-ogg">{lastShort('ogg', info?.last)}</p>
         </div>
       </div>
     </div>
