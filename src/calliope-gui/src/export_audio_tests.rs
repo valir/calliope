@@ -835,3 +835,30 @@ fn a_cancel_while_frames_are_being_dropped() {
     assert_eq!(e, CANCELLED);
     assert!(!alive(pid_in(&pidfile)));
 }
+
+#[test]
+fn a_full_drive_is_reported_and_stops_the_decoder() {
+    let d = tempfile::tempdir().unwrap();
+    let (fake, pidfile) = endless_decoder(d.path());
+    let cut = LoopCut {
+        from: 0,
+        frames: 10_000_000,
+        to_end: false,
+        count_in: None,
+    };
+    let mut p = cut_pipeline(Path::new("/x/song.flac"), &cut, d.path());
+    p.ffmpeg = fake;
+    // Every write to /dev/full fails as on a full drive.
+    p.part = PathBuf::from("/dev/full");
+    let w = WavWriter::create(&p.part, 44100).unwrap();
+    let e = run(
+        &p,
+        Output::Wav(w),
+        &AtomicBool::new(false),
+        &mut no_progress(),
+    )
+    .unwrap_err();
+    assert!(e.starts_with("Cannot write "), "{e}");
+    assert!(e.contains("No space left on device"), "{e}");
+    assert!(!alive(pid_in(&pidfile)));
+}

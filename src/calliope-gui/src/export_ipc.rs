@@ -159,7 +159,7 @@ fn remembered_dir(s: &Settings, kind: ExportKind) -> Option<PathBuf> {
     match kind {
         ExportKind::Rc5 => s.rc5_dir.clone(),
         ExportKind::Rc500 => s.rc500_dir.clone(),
-        ExportKind::TascamLoop => s.tascam_dir.clone(),
+        ExportKind::Tascam | ExportKind::TascamLoop => s.tascam_dir.clone(),
         ExportKind::Mp3 | ExportKind::Ogg => s.export_dir.clone(),
     }
 }
@@ -170,7 +170,7 @@ fn dir_name(kind: ExportKind) -> &'static str {
     match kind {
         ExportKind::Rc5 => "rc5",
         ExportKind::Rc500 => "rc500",
-        ExportKind::TascamLoop => "tascam",
+        ExportKind::Tascam | ExportKind::TascamLoop => "tascam",
         ExportKind::Mp3 | ExportKind::Ogg => "file",
     }
 }
@@ -184,7 +184,7 @@ fn remember_dir(
     match kind {
         ExportKind::Rc5 => settings.set_rc5_dir(dir),
         ExportKind::Rc500 => settings.set_rc500_dir(dir),
-        ExportKind::TascamLoop => settings.set_tascam_dir(dir),
+        ExportKind::Tascam | ExportKind::TascamLoop => settings.set_tascam_dir(dir),
         ExportKind::Mp3 | ExportKind::Ogg => settings.set_export_dir(dir),
     }
 }
@@ -306,6 +306,9 @@ pub fn do_prepare_export(
             let (dialog, title) = match kind {
                 ExportKind::Rc5 => (DialogKind::ExportRc5, RC5_TITLE),
                 ExportKind::Rc500 => (DialogKind::ExportRc500, RC500_TITLE),
+                ExportKind::Tascam | ExportKind::TascamLoop => {
+                    (DialogKind::ExportTascam, TASCAM_TITLE)
+                }
                 _ => (
                     DialogKind::ExportAudio,
                     "Choose a folder for the MP3/OGG file",
@@ -313,7 +316,10 @@ pub fn do_prepare_export(
             };
             let remembered = remembered_dir(&settings.get(), kind);
             let (from, start_dir) = match kind {
-                ExportKind::Rc5 | ExportKind::Rc500 => {
+                ExportKind::Rc5
+                | ExportKind::Rc500
+                | ExportKind::Tascam
+                | ExportKind::TascamLoop => {
                     export_rules::start_dir(remembered.as_deref(), home.as_deref())
                 }
                 _ => {
@@ -479,14 +485,14 @@ fn do_choose_folder(
     };
     let (dialog, title) = match kind {
         ExportKind::Rc500 => (DialogKind::ExportRc500, RC500_TITLE),
-        ExportKind::TascamLoop => (DialogKind::ExportTascam, TASCAM_TITLE),
+        ExportKind::Tascam | ExportKind::TascamLoop => (DialogKind::ExportTascam, TASCAM_TITLE),
         _ => (DialogKind::ExportRc5, RC5_TITLE),
     };
     let Some(chosen) = pick(repo, dialog, title, from, start_dir) else {
         return Ok(None);
     };
     let root = repo.current_root();
-    let checked = if kind == ExportKind::TascamLoop {
+    let checked = if kind.is_tascam() {
         check_tascam_base(&chosen, &root)
     } else {
         check_looper_base(kind, &chosen, &root)
@@ -545,8 +551,8 @@ pub fn record_finished(lock: &dyn RepoLock, root: &Path, f: &Finished, at: &str)
         };
         let mut errors: Vec<String> = Vec::new();
         let entry = match (f.kind, f.memory, f.path.to_str()) {
-            // Nothing is recorded for a loop on the Tascam.
-            (ExportKind::TascamLoop, ..) => None,
+            // Nothing is recorded for a loop on the Tascam; a whole track is not recorded yet.
+            (ExportKind::Tascam | ExportKind::TascamLoop, ..) => None,
             (ExportKind::Rc5, Some(memory), _) => Some(ExportEntry::Rc5 { memory }),
             (ExportKind::Rc5, None, _) => None,
             (ExportKind::Rc500, Some(memory), _) => {

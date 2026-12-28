@@ -7,3 +7,4 @@ task 8 | Types, Library row and "Last:" text | local (qwen4, exact edits, first 
 note | flaky test ac6_url_video_and_directory_are_normalized_first (older than this branch): counts raw progress events, a slow upload sends "uploading" twice; failed twice under load, 6 of 6 alone; now counts files | orchestrator | fixed
 task 4 | Folders and the target path | implementer (sonnet) | done
 task 9 | Frontend state | implementer (sonnet) | done
+task 5 | The whole-track kind in the job | implementer (sonnet) | done

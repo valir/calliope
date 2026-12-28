@@ -317,7 +317,8 @@ fn rc5_writes_the_memory_file() {
             kind: ExportKind::Rc5,
             memory: Some(7),
             track: None,
-            path: target.clone()
+            path: target.clone(),
+            base: base.clone()
         }]
     );
     assert!(
@@ -961,7 +962,8 @@ fn tascam_writes_the_loop_file() {
             kind: ExportKind::TascamLoop,
             memory: None,
             track: None,
-            path: target.clone()
+            path: target.clone(),
+            base: base.clone()
         }]
     );
     let (head, plain) = wav_samples(&target);
@@ -992,6 +994,100 @@ fn tascam_writes_the_loop_file() {
     assert_eq!(counted.len(), (88200 + 88200) * 2);
     assert_eq!(&counted[88200 * 2..], &plain[..]);
     assert!(parts(&base).is_empty());
+    rig.assert_repo_untouched();
+}
+
+const TRACK_PATH: &str = "MUSIC/backing/The Example Band/Export Tests/03 - Stem Mix.wav";
+
+#[test]
+fn tascam_writes_the_track_file() {
+    let rig = Rig::new();
+    let rows = [
+        (401, TRACK_PATH),
+        // Mono, and without a number.
+        (
+            404,
+            "MUSIC/backing/The Example Band/Export Tests/Mono Backing.wav",
+        ),
+    ];
+    for (n, path) in rows {
+        for slow in [false, true] {
+            let base = rig.tascam(&format!("track-{n}-{slow}"));
+            let target = base.join(path);
+            let before = snapshot(&base);
+            let quick = (
+                rig.state.quick_dir(ExportKind::Rc5),
+                rig.state.quick_dir(ExportKind::Rc500),
+            );
+            let export = |overwrite: bool| {
+                let plan = rig.plan(n, ExportKind::Tascam, None, &base).unwrap();
+                assert_eq!(plan.path, target.display().to_string());
+                assert_eq!(plan.base, base.to_string_lossy());
+                let started = rig
+                    .start_with(&plan.token, overwrite, &rig.tempo(n), slow)
+                    .0;
+                (plan.exists, started)
+            };
+            let (exists, started) = export(false);
+            assert!(!exists);
+            assert_eq!(started.unwrap().target, ExportKind::Tascam);
+            let s = wait_terminal(&rig.state);
+            assert_eq!(s.phase, ExportPhase::Done, "{s:?}");
+            assert_eq!(
+                rig.finished.lock().unwrap().pop(),
+                Some(Finished {
+                    id: Rig::id(n),
+                    kind: ExportKind::Tascam,
+                    memory: None,
+                    track: None,
+                    path: target.clone(),
+                    base: base.clone()
+                })
+            );
+            assert_eq!(
+                (
+                    rig.state.quick_dir(ExportKind::Rc5),
+                    rig.state.quick_dir(ExportKind::Rc500),
+                ),
+                quick,
+                "no quick folder is set"
+            );
+            assert_eq!(rig.state.quick_dir(ExportKind::Tascam), None);
+            assert!(parts(&base).is_empty());
+            let mut after = snapshot(&base);
+            for made in Path::new(path).ancestors() {
+                let made = made.to_str().unwrap();
+                if made != "MUSIC" && !made.is_empty() {
+                    assert!(after.remove(made).is_some(), "{made}");
+                }
+            }
+            assert!(after == before, "other files changed");
+
+            // The same bytes as the RC-5 export of the track.
+            let rc5 = rig.rc5(&format!("rc5-{n}-{slow}"));
+            let plan = rig.plan(n, ExportKind::Rc5, Some(1), &rc5).unwrap();
+            rig.start_with(&plan.token, false, &rig.tempo(n), slow)
+                .0
+                .unwrap();
+            assert_eq!(wait_terminal(&rig.state).phase, ExportPhase::Done);
+            let bytes = std::fs::read(&target).unwrap();
+            assert!(
+                bytes == std::fs::read(rc5.join("ROLAND/WAVE/001_1/001_1.WAV")).unwrap(),
+                "track {n} slow {slow}"
+            );
+
+            // The file exists now: refused without `overwrite`, and nothing changes.
+            let done = snapshot(&base);
+            let (exists, started) = export(false);
+            assert!(exists);
+            assert!(started.unwrap_err().ends_with("already exists"));
+            assert!(snapshot(&base) == done);
+            export(true).1.unwrap();
+            assert_eq!(wait_terminal(&rig.state).phase, ExportPhase::Done);
+            assert!(snapshot(&base) == done);
+            rig.finished.lock().unwrap().clear();
+        }
+    }
     rig.assert_repo_untouched();
 }
 
@@ -1039,6 +1135,48 @@ fn tascam_cancel_and_failure_leave_the_drive_as_it_was() {
             assert_eq!(done.load(Ordering::SeqCst), 0);
             assert!(snapshot(&base) == before, "{name} cancel={cancel}");
         }
+    }
+
+    // The track kind: three folders to make, or the band's one there already, or content that
+    // somebody else puts into a new folder while the job runs.
+    let band = "MUSIC/backing/The Example Band";
+    let cases = [
+        ("new", true),
+        ("new", false),
+        ("band", true),
+        ("band", false),
+        ("other", true),
+    ];
+    for (name, cancel) in cases {
+        let rig = if cancel { &paced } else { &failing };
+        let base = rig.tascam(&format!("track-{name}-{cancel}"));
+        if name == "band" {
+            std::fs::create_dir_all(base.join(band)).unwrap();
+        }
+        let mut before = snapshot(&base);
+        let plan = rig.plan(401, ExportKind::Tascam, None, &base).unwrap();
+        assert_eq!(plan.path, base.join(TRACK_PATH).display().to_string());
+        let (r, ev, done) = rig.start(&plan.token, false, &rig.tempo(401));
+        let job = r.unwrap().job;
+        if cancel {
+            wait_event(&ev);
+            let album = base.join(TRACK_PATH).parent().unwrap().to_path_buf();
+            assert_eq!(parts(&album).len(), 1);
+            if name == "other" {
+                std::fs::write(base.join(band).join("note.txt"), b"mine").unwrap();
+                before.insert("MUSIC/backing".into(), None);
+                before.insert(band.into(), None);
+                before.insert(format!("{band}/note.txt"), Some(b"mine".to_vec()));
+            }
+            rig.state.cancel(&job);
+            assert_eq!(wait_terminal(&rig.state).phase, ExportPhase::Cancelled);
+        } else {
+            let s = wait_terminal(&rig.state);
+            assert_eq!(s.phase, ExportPhase::Failed);
+            assert!(s.message.unwrap().ends_with(": bad data"));
+        }
+        assert_eq!(done.load(Ordering::SeqCst), 0);
+        assert!(snapshot(&base) == before, "{name} cancel={cancel}");
     }
 
     // A source that ends before the loop does; up to 100 ms short is accepted when the loop ends
@@ -1113,6 +1251,26 @@ fn check_tascam_base_reasons_and_refused_plans() {
     ] {
         let before = snapshot(&rig.dest);
         let e = rig.plan_loop(rig.take(88200, false), base).unwrap_err();
+        assert!(e.ends_with(end), "{e}");
+        assert!(snapshot(&rig.dest) == before);
+    }
+
+    // The same for a whole track, further down.
+    let a_file = rig.tascam("backing-a-file");
+    std::fs::write(a_file.join("MUSIC/backing"), b"x").unwrap();
+    let a_folder = rig.tascam("target-a-folder");
+    std::fs::create_dir_all(a_folder.join(TRACK_PATH)).unwrap();
+    let linked = rig._tmp.path().join("linked-band");
+    std::fs::create_dir_all(linked.join("MUSIC/backing")).unwrap();
+    std::os::unix::fs::symlink(&rig.repo, linked.join("MUSIC/backing/The Example Band")).unwrap();
+    for (base, end) in [
+        (&bare, "is the Tascam mounted?"),
+        (&linked, "Cannot export into the repository folder"),
+        (&a_file, "backing is not a folder"),
+        (&a_folder, "03 - Stem Mix.wav is a folder"),
+    ] {
+        let before = snapshot(&rig.dest);
+        let e = rig.plan(401, ExportKind::Tascam, None, base).unwrap_err();
         assert!(e.ends_with(end), "{e}");
         assert!(snapshot(&rig.dest) == before);
     }

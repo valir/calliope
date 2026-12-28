@@ -21,6 +21,8 @@ pub enum ExportKind {
     Rc500,
     Mp3,
     Ogg,
+    /// The whole backing track to the Tascam's `MUSIC/backing` (gui-export-tascam).
+    Tascam,
     /// One loop to the Tascam's `MUSIC/practice` (gui-loop-export-tascam).
     #[serde(rename = "tascam-loop")]
     TascamLoop,
@@ -33,6 +35,7 @@ impl ExportKind {
             ExportKind::Rc500 => "rc500",
             ExportKind::Mp3 => "mp3",
             ExportKind::Ogg => "ogg",
+            ExportKind::Tascam => "tascam",
             ExportKind::TascamLoop => "tascam-loop",
         }
     }
@@ -44,7 +47,12 @@ impl ExportKind {
 
     /// The kinds written by Calliope's WAV writer; the others go through an `ffmpeg` encoder.
     pub fn writes_wav(self) -> bool {
-        self.is_looper() || self == ExportKind::TascamLoop
+        self.is_looper() || self.is_tascam()
+    }
+
+    /// The kinds that write to the Tascam drive: a whole track or one loop.
+    pub fn is_tascam(self) -> bool {
+        matches!(self, ExportKind::Tascam | ExportKind::TascamLoop)
     }
 
     /// The device name of a kind that writes to a device (`""` for MP3/OGG).
@@ -52,7 +60,7 @@ impl ExportKind {
         match self {
             ExportKind::Rc5 => "RC-5",
             ExportKind::Rc500 => "RC-500",
-            ExportKind::TascamLoop => "Tascam",
+            ExportKind::Tascam | ExportKind::TascamLoop => "Tascam",
             _ => "",
         }
     }
@@ -381,7 +389,9 @@ const MP3_RATES: [u32; 9] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 441
 pub fn output_format(kind: ExportKind, src: &StreamInfo) -> (u32, u32) {
     let channels = if src.channels == 1 { 1 } else { 2 };
     match kind {
-        ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::TascamLoop => (44100, 2),
+        ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::Tascam | ExportKind::TascamLoop => {
+            (44100, 2)
+        }
         ExportKind::Ogg => (src.rate, channels),
         ExportKind::Mp3 => {
             let rate = if MP3_RATES.contains(&src.rate) {
@@ -654,6 +664,17 @@ mod tests {
         assert!(ExportKind::Rc5.writes_wav() && ExportKind::Rc500.writes_wav());
         assert!(!ExportKind::Mp3.writes_wav() && !ExportKind::Ogg.writes_wav());
         assert_eq!(ExportKind::TascamLoop.device(), "Tascam");
+        assert!(!ExportKind::Tascam.is_looper() && ExportKind::Tascam.writes_wav());
+        assert_eq!(ExportKind::Tascam.device(), "Tascam");
+        assert!(ExportKind::Tascam.is_tascam() && ExportKind::TascamLoop.is_tascam());
+        for k in [
+            ExportKind::Rc5,
+            ExportKind::Rc500,
+            ExportKind::Mp3,
+            ExportKind::Ogg,
+        ] {
+            assert!(!k.is_tascam(), "{k:?}");
+        }
         assert_eq!(ExportKind::Rc5.device(), "RC-5");
         assert_eq!(ExportKind::Rc500.device(), "RC-500");
     }
@@ -930,6 +951,7 @@ mod tests {
         for (src, rc5, mp3, ogg) in rows {
             assert_eq!(output_format(Rc5, &src), rc5, "{src:?}");
             assert_eq!(output_format(Rc500, &src), rc5, "{src:?}");
+            assert_eq!(output_format(Tascam, &src), rc5, "{src:?}");
             assert_eq!(output_format(TascamLoop, &src), rc5, "{src:?}");
             assert_eq!(output_format(Mp3, &src), mp3, "{src:?}");
             assert_eq!(output_format(Ogg, &src), ogg, "{src:?}");
@@ -1072,6 +1094,11 @@ mod tests {
             "\"rc500\""
         );
         assert_eq!(ExportKind::Rc500.as_str(), "rc500");
+        assert_eq!(ExportKind::Tascam.as_str(), "tascam");
+        assert_eq!(
+            serde_json::to_string(&ExportKind::Tascam).unwrap(),
+            "\"tascam\""
+        );
         assert_eq!(ExportKind::TascamLoop.as_str(), "tascam-loop");
         assert_eq!(
             serde_json::to_string(&ExportKind::TascamLoop).unwrap(),

@@ -1004,6 +1004,7 @@ fn rc500_done_records_remembers_and_clears_holders() {
         memory: Some(7),
         track: Some(2),
         path: base.join("ROLAND/WAVE/007_2/007_2.WAV"),
+        base: base.clone(),
     };
     let out = record_finished(&*rig.st.repo_lock(), &rig.repo, &f, "2026-01-01T00:00:00Z");
     assert_eq!(out.info_error, None);

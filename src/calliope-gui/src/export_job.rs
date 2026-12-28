@@ -1,9 +1,10 @@
 //! The export job (plan section 2.6): one export at a time on its own thread. `plan` checks the
-//! destination and makes a single-use token; `start` re-checks, creates the missing RC-5 or Tascam
+//! destination and makes a single-use token; `start` re-checks, creates the missing RC-5, RC-500 or Tascam
 //! folders and the part file, and runs `export_audio::run`; the part file is renamed to the target at the
 //! end, so a cancel or a failure leaves nothing behind. No Tauri.
 
 use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -132,6 +133,8 @@ pub struct Finished {
     /// The RC-500 track (RC-500 only).
     pub track: Option<u8>,
     pub path: PathBuf,
+    /// The folder the export was planned into (the drive for a Tascam kind).
+    pub base: PathBuf,
 }
 
 /// What `on_done` saved: the changed records (for the Library), and what went wrong.
@@ -165,7 +168,7 @@ pub struct PlanInput<'a> {
     pub memory: Option<u8>,
     /// The RC-500 track (RC-500 only). Not called `track`: that is the `TrackRecord`.
     pub rc500_track: Option<u8>,
-    /// The folder picked by the user: the RC-5's root, or the MP3/OGG folder.
+    /// The folder picked by the user: the RC-5's root, the Tascam drive, or the MP3/OGG folder.
     pub chosen: &'a Path,
     pub repo_root: &'a Path,
     /// The track's directory; `start` reads the tempo map from it.
@@ -389,7 +392,17 @@ fn created_dirs(kind: ExportKind, base: &Path, target: &Path) -> Vec<PathBuf> {
     let parent = target.parent().map(Path::to_path_buf).unwrap_or_default();
     match kind {
         ExportKind::Rc5 | ExportKind::Rc500 => vec![base.join("ROLAND").join("WAVE"), parent],
-        ExportKind::TascamLoop => vec![parent],
+        // Every folder between `MUSIC` and the file.
+        ExportKind::Tascam | ExportKind::TascamLoop => {
+            let music = base.join("MUSIC");
+            let mut dirs: Vec<PathBuf> = parent
+                .ancestors()
+                .take_while(|d| *d != music && d.starts_with(&music))
+                .map(Path::to_path_buf)
+                .collect();
+            dirs.reverse();
+            dirs
+        }
         ExportKind::Mp3 | ExportKind::Ogg => Vec::new(),
     }
 }
@@ -403,8 +416,15 @@ fn check_destination(
 ) -> Result<(), (&'static str, String)> {
     if kind.is_looper() {
         check_looper_base(kind, base, repo_root)?;
-    } else if kind == ExportKind::TascamLoop {
+    } else if kind.is_tascam() {
         check_tascam_base(base, repo_root)?;
+        // A link on the drive may lead the file's folder into the repository.
+        if target.parent().is_some_and(|d| inside_root(repo_root, d)) {
+            return Err((
+                "inside-repo",
+                "Cannot export into the repository folder".into(),
+            ));
+        }
     } else {
         if !base.is_dir() {
             return Err((
@@ -454,6 +474,7 @@ fn target_of(
             "ogg",
             &track.id,
         )),
+        ExportKind::Tascam => export_rules::tascam_track_target(base, track),
         // `TargetReq` has no such case: the name needs the loop's number.
         ExportKind::TascamLoop => unreachable!("a loop export is planned by plan_loop"),
     }
@@ -483,7 +504,7 @@ impl ExportState {
             return refuse(kind, "tools", TOOLS_MESSAGE);
         };
         let (name, what) = match kind {
-            ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::TascamLoop => {
+            ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::Tascam | ExportKind::TascamLoop => {
                 return Ok((ffmpeg, ffprobe))
             }
             ExportKind::Mp3 => ("libmp3lame", "MP3 encoder (libmp3lame)"),
@@ -718,11 +739,15 @@ impl ExportState {
         };
         for d in created_dirs(kind, &pl.base, &pl.target) {
             if !d.exists() {
-                if let Err(e) = std::fs::create_dir(&d) {
-                    let parent = d.parent().unwrap_or(&d).to_path_buf();
-                    return Err(fail(&created, &parent, e));
+                // Only a folder that this job made itself is removed again.
+                match std::fs::create_dir(&d) {
+                    Ok(()) => created.push(d),
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists && d.is_dir() => {}
+                    Err(e) => {
+                        let parent = d.parent().unwrap_or(&d).to_path_buf();
+                        return Err(fail(&created, &parent, e));
+                    }
                 }
-                created.push(d);
             }
         }
         let dir = pl
@@ -928,6 +953,7 @@ impl Work {
                     memory: self.pl.memory,
                     track: self.pl.track,
                     path: self.pl.target.clone(),
+                    base: self.pl.base.clone(),
                 });
                 let info_error = rec.info_error.clone();
                 self.publish(
