@@ -455,7 +455,8 @@ let loopPending: Promise<unknown> = Promise.resolve();
 
 export const loopSettled = (): Promise<unknown> => loopPending;
 
-export async function loop(action: LoopAction): Promise<void> {
+/** False when the command was refused (an error, or a `loop_message` in its answer). */
+export async function loop(action: LoopAction): Promise<boolean> {
   const name = action.kind === 'mark' ? `mark-${action.edge}` : action.kind;
   const call = snapshotCall(
     'player_loop',
@@ -466,7 +467,7 @@ export async function loop(action: LoopAction): Promise<void> {
     },
   );
   loopPending = Promise.all([loopPending, call]);
-  await call;
+  return (await call) && !pl.snap?.loop_message;
 }
 
 // Seek coalescing: one call in flight; while it runs only the latest value is kept.

@@ -3361,9 +3361,28 @@ fn set_text(e: &mut Env, n: u32, key: &str, value: &str) {
     e.before = tree(&e.repo);
 }
 
-/// `frames` frames of the file's audio from `from`, as (left, right).
+/// `frames` frames of the file's audio from `from`, as (left, right), as the Player plays it: a mono
+/// FLAC has its own samples at full level in both channels (`decode`'s `-ac 2` takes 3 dB off).
 fn slice_of(file: &Path, (from, frames): (usize, usize)) -> (Vec<f32>, Vec<f32>) {
-    let (l, r) = decode(file);
+    let mono_flac = file.extension().is_some_and(|x| x == "flac")
+        && calliope_gui::stem_audio::probe(file).unwrap().channels == 1;
+    let (l, r) = if mono_flac {
+        let out = Command::new("ffmpeg")
+            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(file)
+            .args(["-map", "0:a:0", "-f", "f32le", "-ar", "44100", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let s: Vec<f32> = out
+            .stdout
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        (s.clone(), s)
+    } else {
+        decode(file)
+    };
     (
         l[from..from + frames].to_vec(),
         r[from..from + frames].to_vec(),

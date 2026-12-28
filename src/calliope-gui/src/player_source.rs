@@ -83,7 +83,7 @@ fn file_label(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-fn is_flac(path: &Path) -> bool {
+pub(crate) fn is_flac(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("flac"))
 }

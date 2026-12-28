@@ -12,5 +12,6 @@ task 9 | Sections and Loops at full width, two rows each | implementer (sonnet) 
 task 10 | The button and the texts | implementer (sonnet) | done (orchestrator updated the button list in acceptance_player.test.ts)
 task 12 | Documentation | implementer (sonnet) | done
 task 11 | GUI test of the export and visual review | implementer (sonnet) | done
-GUI suite | whole, on 4fff91d | orchestrator | done
+GUI suite | whole, on 4fff91d, nine binaries at once | orchestrator | FAILED: 10 of 80 (9 timeouts, 1 race in the test `loops`); to be repeated
 reviewer | APPROVED, 4 minors (all being fixed) | reviewer | done
+fix round 1 | the four minor review findings; race in the GUI test `loops` | implementer (sonnet) + orchestrator | done

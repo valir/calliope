@@ -19,6 +19,8 @@ pub struct LoopCut {
     /// The first frame of the source that is used.
     pub from: u64,
     pub frames: u64,
+    /// The range ends where the source does.
+    pub to_end: bool,
     /// The Player's count-in that precedes the range, if any.
     pub count_in: Option<CountIn>,
 }
@@ -90,6 +92,7 @@ pub(crate) fn loop_cut(
     Ok(LoopCut {
         from,
         frames: end - from,
+        to_end: end == total,
         count_in,
     })
 }
@@ -203,7 +206,9 @@ mod tests {
     fn the_end_is_clamped_and_required() {
         let m = TempoMap::default();
         let c = loop_cut(&m, &times(1000.0, 9000.0, false), EXPORT_RATE, 88200).unwrap();
-        assert_eq!((c.from, c.frames), (44100, 44100));
+        assert_eq!((c.from, c.frames, c.to_end), (44100, 44100, true));
+        let c = loop_cut(&m, &times(1000.0, 1999.0, false), EXPORT_RATE, 88200).unwrap();
+        assert!(!c.to_end);
         let open = lp(Boundary::Ms { ms: 0.0 }, None, false);
         assert_eq!(
             loop_cut(&m, &open, EXPORT_RATE, 88200).unwrap_err(),

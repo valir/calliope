@@ -904,6 +904,7 @@ impl Rig {
             cut: LoopCut {
                 from: 11025,
                 frames,
+                to_end: false,
                 count_in: count_in.then(|| crate::metronome::count_in_plan(120.0, 44100)),
             },
         }
@@ -1040,12 +1041,21 @@ fn tascam_cancel_and_failure_leave_the_drive_as_it_was() {
         }
     }
 
-    // A source that ends before the loop does; up to 100 ms short is accepted.
+    // A source that ends before the loop does; up to 100 ms short is accepted when the loop ends
+    // with the track, and nowhere else.
     let rig = Rig::new();
     let base = rig.tascam("short");
     let before = snapshot(&base);
     let past_end = 176_400 - 11_025 + 4410;
-    let s = rig.run_loop(rig.take(past_end + 1, false), &base);
+    let to_end = |frames| {
+        let mut t = rig.take(frames, false);
+        t.cut.to_end = true;
+        t
+    };
+    let s = rig.run_loop(rig.take(past_end - 4410 + 1, false), &base);
+    assert_eq!(s.phase, ExportPhase::Failed, "one frame short: {s:?}");
+    assert!(snapshot(&base) == before);
+    let s = rig.run_loop(to_end(past_end + 1), &base);
     assert_eq!(s.phase, ExportPhase::Failed);
     let file = rig.take(1, false).file;
     assert_eq!(
@@ -1056,7 +1066,7 @@ fn tascam_cancel_and_failure_leave_the_drive_as_it_was() {
         ))
     );
     assert!(snapshot(&base) == before);
-    let s = rig.run_loop(rig.take(past_end, false), &base);
+    let s = rig.run_loop(to_end(past_end), &base);
     assert_eq!(s.phase, ExportPhase::Done, "{s:?}");
     rig.assert_repo_untouched();
 }

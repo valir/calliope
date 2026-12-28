@@ -19,7 +19,9 @@ pub use crate::export_rules::ExportKind;
 use crate::export_rules::{self, has_encoder, StreamInfo, NO_TEMPO_REASON};
 use crate::fsutil::sync_dir;
 use crate::loop_cut::{LoopTake, EXPORT_RATE};
+use crate::player_source;
 use crate::repository::{inside_root, TrackRecord};
+use crate::stem_audio;
 use crate::tempo_map::TempoMap;
 use crate::tools::Tools;
 use crate::wav::WavWriter;
@@ -972,6 +974,11 @@ impl Work {
             source: pl.source.clone(),
             rate: pl.rate,
             channels: pl.channels,
+            // A loop only: the Player decodes a FLAC with its own channels (and plays mono in
+            // both), anything else through `ffmpeg -ac 2`, as the export does.
+            mono_to_both: pl.take.is_some()
+                && player_source::is_flac(&pl.source)
+                && stem_audio::probe(&pl.source).is_ok_and(|i| i.channels == 1),
             layout: self.layout.clone(),
             part: self.part.clone(),
             pace: self.pace,
@@ -1010,8 +1017,13 @@ impl Work {
                 self.publish(|s| s.progress = p, ExportEvent::Writing { progress: p });
             }
         })?;
-        // A loop must be whole. Up to 100 ms of resampler rounding at the track's end is accepted.
-        if self.layout.take_frames.is_some() && stats.frames + u64::from(pl.rate / 10) < expected {
+        // A loop must be whole. Only one that ends with the track may be short, by up to 100 ms of
+        // resampler rounding.
+        let slack = match &pl.take {
+            Some(t) if t.cut.to_end => u64::from(pl.rate / 10),
+            _ => 0,
+        };
+        if self.layout.take_frames.is_some() && stats.frames + slack < expected {
             let name = pl.source.file_name().unwrap_or(pl.source.as_os_str());
             return Err(format!(
                 "{} ended before the end of the loop",

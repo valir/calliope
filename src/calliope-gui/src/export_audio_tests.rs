@@ -320,6 +320,7 @@ fn pipeline(src: &Path, rate: u32, ch: u32, plan: CountInPlan, part: &Path) -> P
         source: src.to_path_buf(),
         rate,
         channels: ch,
+        mono_to_both: false,
         layout: Layout::from(&plan),
         part: part.to_path_buf(),
         pace: None,
@@ -712,6 +713,7 @@ fn a_cut_is_the_same_slice_of_the_source() {
     let cut = LoopCut {
         from: 11_032,
         frames: 44_113,
+        to_end: false,
         count_in: None,
     };
     for (n, file) in [
@@ -740,6 +742,7 @@ fn a_cut_with_a_count_in_has_the_clicks_before_the_slice() {
     let cut = LoopCut {
         from: 22_050,
         frames: 44_100,
+        to_end: false,
         count_in: Some(count_in),
     };
     let (_d, dir) = fixture(401);
@@ -764,6 +767,7 @@ fn a_take_longer_than_the_source_returns_what_exists() {
     let cut = LoopCut {
         from: 44_100,
         frames: 100 * 44_100,
+        to_end: false,
         count_in: None,
     };
     let out = tempfile::tempdir().unwrap();
@@ -796,6 +800,7 @@ fn the_decoder_is_stopped_once_the_take_is_reached() {
     let cut = LoopCut {
         from: 1000,
         frames: 100_000,
+        to_end: false,
         count_in: None,
     };
     let mut p = cut_pipeline(Path::new("/x/song.flac"), &cut, d.path());
@@ -814,6 +819,7 @@ fn a_cancel_while_frames_are_being_dropped() {
     let cut = LoopCut {
         from: u64::MAX,
         frames: 1,
+        to_end: false,
         count_in: None,
     };
     let mut p = cut_pipeline(Path::new("/x/song.flac"), &cut, d.path());

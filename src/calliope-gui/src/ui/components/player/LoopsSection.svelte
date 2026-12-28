@@ -41,9 +41,9 @@
   const shown = (edge: 'start' | 'end'): string =>
     texts[edge] ?? (cur ? (edge === 'start' ? show(cur.start, cur.start_ms) : show(cur.end, cur.end_ms)) : '');
 
-  function commit(edge: 'start' | 'end'): void {
+  function commit(edge: 'start' | 'end'): Promise<boolean> {
     const t = texts[edge];
-    if (t === null) return;
+    if (t === null) return Promise.resolve(true);
     let value: Boundary | null = null;
     if (bpmMode) {
       const tick = parseBar(t, perBar);
@@ -54,11 +54,11 @@
     }
     if (value === null) {
       invalid[edge] = true;
-      return;
+      return Promise.resolve(false);
     }
     texts[edge] = null;
     invalid[edge] = false;
-    void loop({ kind: 'set', edge, value });
+    return loop({ kind: 'set', edge, value });
   }
   function revert(edge: 'start' | 'end'): void {
     texts[edge] = null;
@@ -67,19 +67,25 @@
   function keydown(edge: 'start' | 'end', e: KeyboardEvent): void {
     if (e.key === 'Enter') {
       e.preventDefault();
-      commit(edge);
+      void commit(edge);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       revert(edge);
     }
   }
   function blur(edge: 'start' | 'end'): void {
-    if (texts[edge] !== null && !invalid[edge]) commit(edge);
+    if (texts[edge] !== null && !invalid[edge]) void commit(edge);
     if (invalid[edge]) revert(edge);
   }
   const flags = (repeat: boolean, count_in: boolean): void => void loop({ kind: 'flags', repeat, count_in });
   const btn = 'h-[3.25rem] px-2 text-lg';
-  const error = $derived(snap?.loop_message || pl.actionError || '');
+  // Why the text a press on "To Tascam" found in a bar box was not taken.
+  let boxError = $state('');
+  $effect(() => {
+    void pl.snap;
+    boxError = '';
+  });
+  const error = $derived(boxError || snap?.loop_message || pl.actionError || '');
   const running = $derived(isRunning());
   const exporting = $derived(running && ex.snap?.target === 'tascam');
   const short = $derived(loopExportShort());
@@ -93,10 +99,29 @@
     exporting ? null : !active ? 'Open a track first' : !complete ? 'Set the loop end first' : running ? 'An export is running' : null,
   );
 
+  // The bar box edit ended by the press on the button, for the click that follows.
+  let pressEdit: Promise<boolean> | null = null;
+
+  // Runs before the box loses the focus, so the click knows what became of its text.
+  function tascamPress(): void {
+    pressEdit = null;
+    boxError = '';
+    const edge = (['start', 'end'] as const).find((x) => texts[x] !== null);
+    if (!edge) return;
+    pressEdit = commit(edge);
+    if (!invalid[edge]) return;
+    revert(edge);
+    if (!exporting) boxError = bpmMode ? 'Not a bar position' : 'Not a time';
+  }
+
   function tascamClick(e: MouseEvent): void {
-    if (!exporting) void exportLoop();
-    // The second click of a double click on "To Tascam" must not cancel.
-    else if (e.detail <= 1) void cancel();
+    // The second click of a double click does nothing: it must neither cancel nor export again.
+    if (e.detail > 1) return;
+    // A click from the keyboard (detail 0) has no press.
+    const edit = e.detail === 0 ? null : pressEdit;
+    pressEdit = null;
+    if (exporting) void cancel();
+    else void exportLoop(edit);
   }
 
   // A result or refusal belongs to the track it was shown on.
@@ -179,7 +204,7 @@
         onclick={() => cur && flags(cur.repeat, !cur.count_in)}>Count-In</Button>
       <TrainingPopover />
       <Button variant="outline" class="{btn} w-[6.5rem]" data-testid="loop-tascam" disabled={tascamReason !== null}
-        title={tascamReason ?? undefined} onclick={tascamClick}>{exporting ? 'Cancel' : 'To Tascam'}</Button>
+        title={tascamReason ?? undefined} onmousedown={tascamPress} onclick={tascamClick}>{exporting ? 'Cancel' : 'To Tascam'}</Button>
       <Button variant="outline" class="{btn} w-11 px-0" data-testid="loop-tascam-folder" disabled={running}
         aria-label="Choose another Tascam folder" title="Choose another Tascam folder" onclick={() => void changeTascamFolder()}><FolderIcon class="size-5" /></Button>
     </div>

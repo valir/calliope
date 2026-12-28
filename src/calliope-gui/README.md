@@ -177,6 +177,7 @@ Ctrl+L folds it to a narrow rail).
 * "To Tascam" (Loops pane) writes the current loop to a Tascam player mounted as a USB drive, as
   `MUSIC/practice/<Title> - <Band> - loop <n>.wav` (32-bit float stereo WAV, 44.1 kHz), always at the original
   speed. With the loop's Count-In on, the count-in comes first; with it off the file is exactly the loop.
+  With Count-In on, a loop that starts between two beats starts at the next beat in the file, as in the Player.
   The first time, choose the drive (the folder that holds `MUSIC`); after that it is used without asking while it
   is mounted, and the folder button next to it picks another one. The number is the one in the Loops box: it can
   change when loops are added or removed, and an existing file is only replaced after a question. Eject the

@@ -742,13 +742,15 @@ fn loops() {
     // Loop On off: the loop plays once and stops at its end.
     at(&app, &wid, LOOP_ON);
     app.wait_contains("player loop flags");
+    // The pause after `<` above may come after a pass or more has wrapped: count from here.
+    let wraps = app.count("calliope: player wrap");
     app.skip_seen();
     at(&app, &wid, LOOP_PLAY);
     transport(&mut app, true);
     transport(&mut app, false);
     assert_eq!(
         app.count("calliope: player wrap"),
-        2,
+        wraps,
         "a loop that does not repeat must not wrap"
     );
 

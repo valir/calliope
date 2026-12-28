@@ -44,8 +44,11 @@ async function startLoop(plan: ExportPlan): Promise<void> {
   void frontendLog(`export failed message=${error}`);
 }
 
-/** Exports the current loop of the Player's track; asks first when the file exists. */
-export async function exportLoop(): Promise<void> {
+/**
+ * Exports the current loop of the Player's track; asks first when the file exists. `edit` is the
+ * bar box edit that the same click ended: when it is refused, nothing is exported.
+ */
+export async function exportLoop(edit: Promise<boolean> | null = null): Promise<void> {
   const id = pl.trackId;
   if (pl.status !== 'active' || !id || isRunning() || ex.preparing || tx.confirm) return;
   // Also locks the Export view's buttons: there is one export slot.
@@ -54,6 +57,8 @@ export async function exportLoop(): Promise<void> {
   try {
     // Leaving a bar box by clicking the button commits it: the export must see that loop.
     await loopSettled();
+    // The reason is in the loop status.
+    if (edit && !(await edit)) return;
     if (pl.trackId !== id) return;
     let plan: ExportPlan | null;
     try {

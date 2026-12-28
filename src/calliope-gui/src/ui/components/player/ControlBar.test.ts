@@ -489,6 +489,62 @@ describe('loops', () => {
       expect(of('cancel_export')).toEqual([{ job: 'j1' }]);
     });
 
+    it('ignores the second click of a double click on "To Tascam" too; the keyboard works', async () => {
+      await open(withTempo());
+      await fireEvent.click(tascam(), { detail: 2 });
+      await flush();
+      expect(of('prepare_loop_export')).toHaveLength(0);
+      await fireEvent.click(tascam(), { detail: 0 });
+      await waitFor(() => expect(of('prepare_loop_export')).toHaveLength(1));
+    });
+
+    // A mouse click on the button while a bar box has the focus.
+    const clickFrom = async (box: HTMLInputElement) => {
+      await fireEvent.mouseDown(tascam(), { detail: 1 });
+      await fireEvent.blur(box);
+      await fireEvent.click(tascam(), { detail: 1 });
+      await flush();
+    };
+
+    it('exports nothing when the text in a bar box does not parse, and says so', async () => {
+      await open(withTempo());
+      const box = input('bar2');
+      await fireEvent.input(box, { target: { value: 'abc' } });
+      await clickFrom(box);
+      expect(of('prepare_loop_export')).toHaveLength(0);
+      expect(of('player_loop')).toHaveLength(0);
+      expect(status().textContent).toBe('Not a bar position');
+      expect(status().className).toContain('text-destructive');
+      // The box shows the loop again; the next click exports it.
+      await clickFrom(box);
+      expect(of('prepare_loop_export')).toHaveLength(1);
+      expect(status().textContent).not.toBe('Not a bar position');
+    });
+
+    it.each(['error', 'loop_message'])('exports nothing when the bar edit is refused (%s); a later click does', async (how) => {
+      await open(withTempo());
+      const reason = 'The end must be after the start';
+      mockIPC((cmd) => {
+        calls.push([cmd, {}]);
+        if (cmd === 'player_loop') {
+          if (how === 'error') throw reason;
+          return { ...withTempo(), loop_message: reason };
+        }
+        if (cmd === 'prepare_loop_export') return plan;
+        if (cmd === 'start_export') return job();
+        return null;
+      });
+      const box = input('bar2');
+      await fireEvent.input(box, { target: { value: '1.1' } });
+      await clickFrom(box);
+      expect(of('player_loop')).toHaveLength(1);
+      expect(of('prepare_loop_export')).toHaveLength(0);
+      expect(status().textContent).toBe(reason);
+      // The message is old now and blocks nothing.
+      await clickFrom(box);
+      expect(of('prepare_loop_export')).toHaveLength(1);
+    });
+
     it('the status shows the loop error, then progress, then Training, then the result', async () => {
       await open(withTempo());
       const training = { loop: 0, speed_pct: 70, repeat: 1, of: 2 };

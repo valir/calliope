@@ -1124,6 +1124,7 @@ impl Rig {
             cut: LoopCut {
                 from: 11025,
                 frames: 44100,
+                to_end: false,
                 count_in: None,
             },
         }

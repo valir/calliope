@@ -283,6 +283,9 @@ pub(crate) struct Pipeline {
     pub source: PathBuf,
     pub rate: u32,
     pub channels: u32,
+    /// The source is mono and both output channels get its samples unchanged (`-ac 2` alone
+    /// takes 3 dB off), as the Player plays a mono FLAC.
+    pub mono_to_both: bool,
     pub layout: Layout,
     /// The part file being written (for the error texts).
     pub part: PathBuf,
@@ -447,7 +450,12 @@ pub(crate) fn run(
         bytes: Vec::new(),
     };
 
-    let dec_args = decoder_args(&p.source, p.rate, p.channels);
+    let mut dec_args = decoder_args(&p.source, p.rate, p.channels);
+    if p.mono_to_both {
+        // Before the output, which is the last argument.
+        let at = dec_args.len() - 1;
+        dec_args.splice(at..at, [os("-af"), os("pan=stereo|c0=c0|c1=c0")]);
+    }
     let dec_err = Arc::new(Mutex::new(String::new()));
     let (tx, rx) = sync_channel::<Vec<u8>>(8);
     let spawned = process::spawn_raw_stdout(
