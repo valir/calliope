@@ -117,7 +117,7 @@ export async function changeTascamFolder(): Promise<void> {
   }
 }
 
-/** The Tascam job to tell about: none for another kind's job or a cleared result. */
+/** The loop job to tell about: none for another kind's job or a cleared result. */
 function job(): ExportSnapshot | null {
   const s = ex.snap;
   return s && s.target === 'tascam-loop' && s.job !== tx.hidden ? s : null;
@@ -133,6 +133,9 @@ export function loopExportLine(): { text: string; error: boolean } | null {
 
 /** The status beside the button; '' when there is nothing to tell. */
 export function loopExportShort(): string {
+  // A whole track (from the Export view): only its progress is told here, over any older message.
+  const running = ex.snap;
+  if (running?.target === 'tascam' && isRunning()) return `Exporting track... ${percent(running.progress)} %`;
   if (tx.message !== '') return tx.message.startsWith(FAILED) ? FAILED : '';
   const s = job();
   switch (s?.phase) {

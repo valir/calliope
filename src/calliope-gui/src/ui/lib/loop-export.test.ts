@@ -189,5 +189,18 @@ describe('loop export', () => {
     await attachExport();
     expect(loopExportLine()).toBeNull();
     expect(loopExportShort()).toBe('');
+    // A whole track: its result gives no text, a running one only its progress.
+    handlers.watch_export = () => snap({ target: 'tascam', phase: 'done' });
+    await attachExport();
+    expect(loopExportLine()).toBeNull();
+    expect(loopExportShort()).toBe('');
+    // Also over an older message, which would hide the progress.
+    handlers.choose_tascam_folder = () => '/media/T';
+    ex.snap = null;
+    await changeTascamFolder();
+    handlers.watch_export = () => snap({ target: 'tascam', progress: 0.424 });
+    await attachExport();
+    expect(loopExportShort()).toBe('Exporting track... 42 %');
+    expect(loopExportLine()).toEqual({ text: 'Tascam folder: /media/T', error: false });
   });
 });

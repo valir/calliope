@@ -87,7 +87,8 @@
   });
   const error = $derived(boxError || snap?.loop_message || pl.actionError || '');
   const running = $derived(isRunning());
-  const exporting = $derived(running && ex.snap?.target === 'tascam-loop');
+  // A whole track (from the Export view) writes to the same drive: cancelled here too.
+  const exporting = $derived(running && (ex.snap?.target === 'tascam' || ex.snap?.target === 'tascam-loop'));
   const short = $derived(loopExportShort());
   // Priority: loop error, export progress, Training progress, export result.
   const status = $derived(

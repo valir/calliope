@@ -489,6 +489,25 @@ describe('loops', () => {
       expect(of('cancel_export')).toEqual([{ job: 'j1' }]);
     });
 
+    it('cancels a running track export; its end leaves no line and no status', async () => {
+      await open(withTempo());
+      ex.snap = job({ target: 'tascam', progress: 0.42 });
+      await flush();
+      expect(tascam().textContent).toBe('Cancel');
+      expect(tascam().disabled).toBe(false);
+      expect(status().textContent).toBe('Exporting track... 42 %');
+      await fireEvent.click(tascam(), { detail: 1 });
+      expect(of('cancel_export')).toEqual([{ job: 'j1' }]);
+      expect(of('prepare_loop_export')).toHaveLength(0);
+      for (const phase of ['cancelled', 'done'] as const) {
+        ex.snap = job({ target: 'tascam', phase });
+        await flush();
+        expect(tascam().textContent).toBe('To Tascam');
+        expect(status().textContent).toBe('');
+        expect(line()).toBeNull();
+      }
+    });
+
     it('ignores the second click of a double click on "To Tascam" too; the keyboard works', async () => {
       await open(withTempo());
       await fireEvent.click(tascam(), { detail: 2 });

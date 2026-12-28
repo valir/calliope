@@ -2,6 +2,7 @@ import {
   cancelExport,
   chooseRc5Folder,
   chooseRc500Folder,
+  chooseTascamFolder,
   exportInfo,
   frontendLog,
   prepareExport,
@@ -36,6 +37,8 @@ export const ex = $state({
   rc5Quick: null as string | null,
   /** The same for the RC-500. */
   rc500Quick: null as string | null,
+  /** The Tascam drive in use (the "To:" line); null = none known, the export asks. */
+  tascamDir: null as string | null,
   /** A "Change..." refusal, shown on the result line. */
   notice: '',
   /** The slow count-in switch is being written. */
@@ -69,10 +72,17 @@ function setQuick(kind: LooperKind, v: string | null): void {
   }
 }
 
+function setDrive(v: string | null): void {
+  if (ex.tascamDir === v) return;
+  ex.tascamDir = v;
+  void frontendLog(`export drive dir=${v ?? 'none'}`);
+}
+
 /** A new visit of the Export view: nothing is remembered from an earlier one. */
 export function beginExportVisit(): void {
   setQuick('rc5', null);
   setQuick('rc500', null);
+  setDrive(null);
   startedBase = null;
   ex.notice = '';
 }
@@ -88,6 +98,7 @@ export function resetExport(): void {
   ex.confirm = null;
   ex.rc5Quick = null;
   ex.rc500Quick = null;
+  ex.tascamDir = null;
   ex.notice = '';
   ex.slowSaving = false;
   startedBase = null;
@@ -116,6 +127,7 @@ export async function loadInfo(id: string | null, refill = false): Promise<void>
     const info = await exportInfo(id);
     if (seq !== infoSeq) return;
     ex.info = info;
+    setDrive(info.tascam_dir ?? null);
     if (refillPending || filledFor !== id) {
       ex.memory = String(info.memory);
       ex.rc500Memory = String(info.rc500_memory);
@@ -163,7 +175,7 @@ export function applyEvent(e: ExportEvent): void {
     void frontendLog(`export done path=${e.path}`);
     mergeTracks(e.root, e.records ?? []);
     // Only the track the pane shows needs its info reloaded; another one is loaded when selected.
-    // A Tascam export records nothing, so it changes no info and no box.
+    // A loop export records nothing, so it changes no info and no box.
     if (s.target !== 'tascam-loop' && targetId === s.id) void loadInfo(s.id, true);
     if (isLooper(s.target) && startedBase !== null && startedBase.kind === s.target) {
       setQuick(s.target, startedBase.base);
@@ -214,6 +226,11 @@ async function start(plan: ExportPlan, kind: ExportKind): Promise<void> {
   }
 }
 
+/** After a Tascam export that was not planned: the drive may be gone. Loads the shown track's info. */
+function reloadDrive(): void {
+  if (targetId !== null) void loadInfo(targetId);
+}
+
 export async function exportTo(kind: ExportKind, track: TrackRecord | null): Promise<void> {
   if (!track || ex.preparing || ex.slowSaving || isRunning()) return;
   // Same rule as the buttons: nothing is asked or sent unless the track's info says it can be exported.
@@ -232,6 +249,7 @@ export async function exportTo(kind: ExportKind, track: TrackRecord | null): Pro
   } catch (e) {
     ex.message = String(e);
     void frontendLog(`export prepare target=${kind} result=refused exists=false`);
+    if (kind === 'tascam') reloadDrive();
     return;
   } finally {
     ex.preparing = false;
@@ -240,9 +258,11 @@ export async function exportTo(kind: ExportKind, track: TrackRecord | null): Pro
     void frontendLog(`export prepare target=${kind} result=cancelled exists=false`);
     // Only a dialog that was cancelled returns nothing: ask again next time.
     if (isLooper(kind)) setQuick(kind, null);
+    if (kind === 'tascam') reloadDrive();
     return;
   }
   void frontendLog(`export prepare target=${kind} result=plan exists=${plan.exists}`);
+  if (kind === 'tascam') setDrive(plan.base);
   if (plan.exists) {
     ex.confirm = { plan, target: kind };
     return;
@@ -258,49 +278,37 @@ export async function answerConfirm(yes: boolean): Promise<void> {
   if (yes) await start(c.plan, c.target);
 }
 
-/** "Change...": picks the folder of the next RC-5 exports; exports nothing. */
-export async function changeRc5Folder(): Promise<void> {
+/** Picks a folder without exporting; `kind` is the log line's ` kind=...` part. */
+async function changeFolder(choose: () => Promise<string | null>, picked: (dir: string) => void, kind: string): Promise<void> {
   if (isRunning() || ex.preparing) return;
   ex.preparing = true;
   ex.notice = '';
   ex.message = '';
   let result = 'cancelled';
   try {
-    const r = await chooseRc5Folder();
+    const r = await choose();
     if (r !== null) {
-      setQuick('rc5', r);
+      picked(r);
       result = 'picked';
     }
   } catch (e) {
     ex.notice = `Folder not changed: ${e}`;
     result = 'refused';
   } finally {
-    void frontendLog(`export change result=${result}`);
+    void frontendLog(`export change${kind} result=${result}`);
     ex.preparing = false;
   }
 }
 
+/** "Change...": picks the folder of the next RC-5 exports; exports nothing. */
+export const changeRc5Folder = (): Promise<void> => changeFolder(chooseRc5Folder, (r) => setQuick('rc5', r), '');
+
 /** "Change..." of the RC-500 row: picks the folder of the next RC-500 exports; exports nothing. */
-export async function changeRc500Folder(): Promise<void> {
-  if (isRunning() || ex.preparing) return;
-  ex.preparing = true;
-  ex.notice = '';
-  ex.message = '';
-  let result = 'cancelled';
-  try {
-    const r = await chooseRc500Folder();
-    if (r !== null) {
-      setQuick('rc500', r);
-      result = 'picked';
-    }
-  } catch (e) {
-    ex.notice = `Folder not changed: ${e}`;
-    result = 'refused';
-  } finally {
-    void frontendLog(`export change kind=rc500 result=${result}`);
-    ex.preparing = false;
-  }
-}
+export const changeRc500Folder = (): Promise<void> =>
+  changeFolder(chooseRc500Folder, (r) => setQuick('rc500', r), ' kind=rc500');
+
+/** "Change..." of the Tascam: picks the drive (shared with the Player); exports nothing. */
+export const changeTascamDrive = (): Promise<void> => changeFolder(chooseTascamFolder, setDrive, ' kind=tascam');
 
 /** The slow count-in switch of the shown track: written at once, the info answer replaces `ex.info`. */
 export async function setSlowCountIn(on: boolean): Promise<void> {
