@@ -610,13 +610,16 @@ fn ac6_url_video_and_directory_are_normalized_first() {
     let phases = rig.phase_names();
     let mut seen_norm = 0;
     let mut uploads = 0;
+    // Files are counted, not events: a slow upload tells its progress more than once.
+    let mut uploading = false;
     for p in phases.iter().skip_while(|p| *p != "batch-file") {
         match p.as_str() {
-            "batch-file" => seen_norm = 0,
+            "batch-file" => (seen_norm, uploading) = (0, false),
             "normalizing" => seen_norm += 1,
             "uploading" => {
                 assert!(seen_norm > 0, "uploading before normalizing");
-                uploads += 1;
+                uploads += usize::from(!uploading);
+                uploading = true;
             }
             _ => {}
         }
