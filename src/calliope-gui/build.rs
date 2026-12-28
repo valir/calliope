@@ -77,6 +77,8 @@ const COMMANDS: &[&str] = &[
     "prepare_export",
     "choose_rc5_folder",
     "choose_rc500_folder",
+    "prepare_loop_export",
+    "choose_tascam_folder",
     "set_slow_count_in",
     "start_export",
     "cancel_export",

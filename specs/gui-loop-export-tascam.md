@@ -77,7 +77,8 @@ so that short passages can be practised there.
 
 Exporting all the loops at once. Exporting at another speed. MP3 to the Tascam.
 Setting the Tascam's own loop points. Loop names. Recording the export in the
-Library. Listing or deleting files on the Tascam.
+Library. Listing or deleting files on the Tascam. Hiding the Player's panels
+(later: `gui-player-hide-panels.md`).
 
 ## Acceptance criteria
 <!-- Concrete checks that prove it works. The tester turns each one into a test.
@@ -120,3 +121,7 @@ None. Decided by the owner on 2026-12-28:
    covers a file of an older loop with the same number.
 4. **Layout:** "To Tascam" sits with Play / Loop On / Count-In / Train..., and
    the Loops group becomes two rows (requirements 1 and 12).
+5. **Sketch approved:** Sections also becomes two rows; below each other at
+   1280x800, side by side when the window is wide enough. The smaller tablature
+   box is accepted, because the panels can be hidden later
+   (`gui-player-hide-panels.md`).

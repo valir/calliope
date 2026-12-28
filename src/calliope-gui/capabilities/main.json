@@ -61,6 +61,8 @@
     "allow-prepare-export",
     "allow-choose-rc5-folder",
     "allow-choose-rc500-folder",
+    "allow-prepare-loop-export",
+    "allow-choose-tascam-folder",
     "allow-set-slow-count-in",
     "allow-start-export",
     "allow-cancel-export",
