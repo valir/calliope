@@ -140,7 +140,9 @@ Two implementations live in this repository:
 * `separators/audio-separator.sh`: the real adapter (`audio-separator` with the Demucs
   `htdemucs_6s` model on the GPU). It looks for `$STEMS_HOME/.venv/bin/audio-separator` and
   `$STEMS_HOME/models/` (default `~/edge-ai/stems`) and, if less than 2500 MiB of VRAM are free,
-  asks a local Ollama (`$OLLAMA`, default `http://127.0.0.1:11434`) to unload its models first.
+  first asks a local Basalt (`$BASALT`, default `http://127.0.0.1:8090`) to unload `$BASALT_MODEL`
+  (default `qwen4`; it waits up to about a minute if Basalt is busy) and a local Ollama
+  (`$OLLAMA`, default `http://127.0.0.1:11434`) to unload its models.
 * `src/calliope-gui/tests/support/stub-separator` (the shared test stubs live in the GUI crate's `tests/`): copies canned stems, with failure
   modes. All automated tests use the stub; no test runs the real model.
 

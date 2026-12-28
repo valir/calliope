@@ -555,3 +555,94 @@ fn real_beat_adapter_is_valid_and_checks_its_arguments() {
     assert_eq!(no_env.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&no_env.stderr).contains("BEATS_HOME"));
 }
+
+/// Runs the real separator adapter with fake `nvidia-smi`, `curl` and `audio-separator`; Basalt
+/// answers the unload with each of `codes` in turn. Returns the adapter's stdout and the URLs called.
+fn run_separator_adapter(free_mib: u32, codes: &str) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let venv = dir.path().join("home/.venv/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&venv).unwrap();
+    let calls = dir.path().join("calls");
+    std::fs::write(&calls, "").unwrap();
+    std::fs::write(dir.path().join("codes"), codes).unwrap();
+    let curl = r#"#!/usr/bin/env bash
+for a in "$@"; do [[ $a == http://* ]] && echo "$a" >>"$FAKE/calls"; done
+case "$*" in
+  *basalt.test/v1/unload*)
+    code=$(head -1 "$FAKE/codes"); sed -i 1d "$FAKE/codes"
+    [[ $code == down ]] && { printf 000; exit 7; }
+    printf %s "$code" ;;
+  *ollama.test/api/ps*) echo '{"models":[{"name":"m1"}]}' ;;
+esac
+"#;
+    for (path, text) in [
+        (
+            bin.join("nvidia-smi"),
+            format!("#!/usr/bin/env bash\necho {free_mib}\n"),
+        ),
+        (bin.join("curl"), curl.to_string()),
+        (
+            bin.join("sleep"),
+            "#!/usr/bin/env bash\nexit 0\n".to_string(),
+        ),
+        (
+            venv.join("audio-separator"),
+            "#!/usr/bin/env bash\necho separated\n".to_string(),
+        ),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let out = Command::new("bash")
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("separators/audio-separator.sh"))
+        .arg(root().join("tests/fixtures/import/stems/vocals.flac"))
+        .arg(dir.path().join("out"))
+        .arg("htdemucs_6s")
+        .env("PATH", path)
+        .env("FAKE", dir.path())
+        .env("STEMS_HOME", dir.path().join("home"))
+        .env("BASALT", "http://basalt.test")
+        .env("OLLAMA", "http://ollama.test")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.ends_with("separated\n"), "{stdout}");
+    (stdout, std::fs::read_to_string(&calls).unwrap())
+}
+
+#[test]
+fn separator_adapter_frees_the_gpu_from_basalt_and_ollama() {
+    const BASALT: &str = "http://basalt.test/v1/unload\n";
+    const OLLAMA: &str = "http://ollama.test/api/ps\nhttp://ollama.test/api/generate\n";
+
+    // Enough free memory: nobody is asked to unload.
+    assert_eq!(run_separator_adapter(16000, "200\n").1, "");
+
+    let (out, calls) = run_separator_adapter(1000, "200\n");
+    assert_eq!(calls, format!("{BASALT}{OLLAMA}"));
+    assert!(out.contains("unloaded qwen4 (Basalt)"), "{out}");
+    assert!(out.contains("unloaded m1"), "{out}");
+
+    // Busy with a reply: asked again until it unloads.
+    let (out, calls) = run_separator_adapter(1000, "409\n503\n200\n");
+    assert_eq!(calls, format!("{BASALT}{BASALT}{BASALT}{OLLAMA}"));
+    assert!(out.contains("unloaded qwen4 (Basalt)"), "{out}");
+
+    // Always busy: gives up and still separates.
+    let (out, calls) = run_separator_adapter(1000, &"409\n".repeat(40));
+    assert_eq!(calls.matches(BASALT).count(), 30);
+    assert!(out.contains("still busy"), "{out}");
+
+    // Not running: Ollama is still asked, the separation still runs.
+    let (_, calls) = run_separator_adapter(1000, "down\n");
+    assert_eq!(calls, format!("{BASALT}{OLLAMA}"));
+}
