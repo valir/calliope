@@ -14,6 +14,9 @@
   const track = $derived(selectedTrack());
   const loops = $derived(pl.snap?.loops ?? []);
   const sources = $derived(pl.snap?.sources ?? []);
+  // Messages that take the placeholder text's place; "inactive" (e.g. "Select a track") keeps it.
+  const busy = $derived(pl.status === 'loading' || pl.status === 'error' || !!pl.audioError || !!pl.stateError || !!pl.snap?.note);
+  const message = $derived(busy || (pl.status === 'inactive' && !!pl.message));
 
   // Logs the pane's overflow, width and whether Loops sits beside Sections once its size has settled.
   let pane = $state<HTMLElement | null>(null);
@@ -47,25 +50,25 @@
     <SourceSelect {sources} value={pl.snap?.source ?? ''} disabled={pl.status !== 'active' || sources.length === 0} onchange={(k) => void selectSource(k)} />
     <span class="min-w-0 truncate text-lg font-semibold" data-testid="player-title">{track?.title ?? ''}</span>
   </div>
-  {#if pl.status === 'loading'}
-    <p class="text-lg" role="status">Loading... {Math.round(pl.progress * 100)}%</p>
-  {:else if pl.status === 'error'}
-    <p class="text-lg text-destructive" role="alert">{pl.message}</p>
-  {:else if pl.status === 'inactive' && pl.message}
-    <p class="text-lg" role="status">{pl.message}</p>
-  {/if}
-  {#if pl.audioError}
-    <p class="text-lg text-destructive" role="alert">{pl.audioError}</p>
-  {/if}
-  <!-- The settings-file messages take the place of the placeholder so the layout does not shift. -->
-  <div class="flex flex-1 flex-col justify-center overflow-hidden rounded-lg {pl.stateError || pl.snap?.note ? 'min-h-fit' : 'min-h-9'} border border-dashed border-border px-2 py-1" data-testid="placeholder">
+  <!-- The pane's messages take the place of the placeholder text so the layout does not shift. -->
+  <div class="flex flex-1 flex-col justify-center overflow-hidden rounded-lg {message ? 'min-h-fit' : 'min-h-9'} border border-dashed border-border px-2 py-1" data-testid="placeholder">
+    {#if pl.status === 'loading'}
+      <p class="text-base leading-tight" role="status">Loading... {Math.round(pl.progress * 100)}%</p>
+    {:else if pl.status === 'error'}
+      <p class="text-base leading-tight text-destructive" role="alert">{pl.message}</p>
+    {:else if pl.status === 'inactive' && pl.message}
+      <p class="text-base leading-tight" role="status">{pl.message}</p>
+    {/if}
+    {#if pl.audioError}
+      <p class="text-base leading-tight text-destructive" role="alert">{pl.audioError}</p>
+    {/if}
     {#if pl.stateError}
       <p class="truncate text-base text-destructive" role="alert" title={pl.stateError} data-testid="player-state-error">{pl.stateError}</p>
     {/if}
     {#if pl.snap?.note}
       <p class="truncate text-base" role="status" title={pl.snap.note} data-testid="player-note">{pl.snap.note}</p>
     {/if}
-    {#if !pl.stateError && !pl.snap?.note}
+    {#if !busy}
       <p class="truncate text-lg">The tablature will be shown here (gui-tablatures).</p>
     {/if}
   </div>
@@ -91,8 +94,9 @@
     oncancelbpm={cancelSectionBpm}
     oninvalidbpm={(m) => (pl.sectionError = m)}
   />
-  <div class="flex shrink-0 flex-col gap-2" data-testid="player-controls">
-    <div class="flex flex-wrap items-stretch gap-2">
+  <div class="@container flex shrink-0 flex-col gap-2" data-testid="player-controls">
+    <!-- Below each other; side by side (equal heights) once both fit with their two rows unwrapped. -->
+    <div class="flex flex-col gap-2 @min-[1760px]:flex-row">
       <SectionsSection />
       <LoopsSection />
     </div>

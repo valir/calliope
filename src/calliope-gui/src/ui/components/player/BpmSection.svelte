@@ -2,12 +2,12 @@
   import { formatBpm, parseBpm } from '$lib/bpm-format';
   import { pl, setBpm } from '$lib/player-state.svelte';
 
-  let { nested = false }: { nested?: boolean } = $props();
+  /** `invalid` is the refusal of a typed value, for the owner to show. */
+  let { nested = false, invalid = $bindable(null) }: { nested?: boolean; invalid?: string | null } = $props();
 
   const active = $derived(pl.status === 'active');
   // Unsaved text while the user edits; null means the field follows the transport.
   let text = $state<string | null>(null);
-  let invalid = $state<string | null>(null);
   const shown = $derived(text ?? formatBpm(pl.transport.bpm));
   const multi = $derived(pl.snap?.tempo.multi ?? false);
 
@@ -60,7 +60,4 @@
     <input type="checkbox" class="size-5" disabled checked={multi} />
     V
   </label>
-  {#if invalid}
-    <span class="text-sm text-destructive" role="alert" data-testid="bpm-note">{invalid}</span>
-  {/if}
 </div>

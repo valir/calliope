@@ -14,13 +14,13 @@ fn ready() -> bool {
 }
 const BLANK: (i32, i32) = (356, 47);
 const PLAY: (i32, i32) = (585, 629);
-const BPM: (i32, i32) = (534, 341);
+const BPM: (i32, i32) = (534, 287);
 const TIME: (i32, i32) = (777, 628);
-const SEC_CLICK: (i32, i32) = (384, 458);
-const SEC_COUNT_IN: (i32, i32) = (481, 458);
-const LOOP_ADD: (i32, i32) = (1009, 350);
-const MARK_END: (i32, i32) = (1219, 418);
-const LOOP_PLAY: (i32, i32) = (889, 485);
+const SEC_CLICK: (i32, i32) = (836, 341);
+const SEC_COUNT_IN: (i32, i32) = (933, 341);
+const LOOP_ADD: (i32, i32) = (504, 467);
+const MARK_END: (i32, i32) = (1219, 467);
+const LOOP_PLAY: (i32, i32) = (384, 530);
 
 fn secs(s: u64) -> Duration {
     Duration::from_secs(s)

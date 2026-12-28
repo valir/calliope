@@ -76,9 +76,9 @@
   const box = 'w-20 rounded-md border border-input bg-background px-2 py-1 text-center text-xl tabular-nums';
 </script>
 
-<div class="flex min-w-0 max-w-[24rem] flex-1 basis-[23rem] flex-col gap-1 rounded-lg border-2 border-border bg-card p-3" role="group" aria-label="Loops">
-  <div class="flex flex-col gap-2">
-    <div class="flex flex-wrap items-center gap-x-1 gap-y-2" role="group" aria-label="Loop list">
+<div class="flex w-full min-w-0 flex-col gap-1 rounded-lg border-2 border-border bg-card p-3 @min-[1760px]:w-auto @min-[1760px]:grow @min-[1760px]:basis-[830px]" role="group" aria-label="Loops">
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div class="flex min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-2" role="group" aria-label="Loop list">
       <span class="text-lg font-semibold">Loops</span>
       <Button variant="outline" class={btn} disabled={!active || !(snap && snap.loops.length > 0)} onclick={() => void loop({ kind: 'select', delta: -1 })}>Prev</Button>
       <Button variant="outline" class="{btn} w-11 px-0" disabled={!active} aria-label="Add loop" onclick={() => void loop({ kind: 'add' })}>+</Button>
@@ -86,7 +86,7 @@
       <Button variant="outline" class="{btn} w-11 px-0" disabled={!active || !cur} aria-label="Remove loop" onclick={() => void loop({ kind: 'remove' })}>-</Button>
       <Button variant="outline" class={btn} disabled={!active || !(snap && snap.loops.length > 0)} onclick={() => void loop({ kind: 'select', delta: 1 })}>Next</Button>
     </div>
-    <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Loop range">
+    <div class="flex min-w-0 flex-1 basis-72 flex-wrap items-center gap-2" role="group" aria-label="Loop range">
       <Button variant="outline" class="{btn} w-12 px-0" disabled={!active || !cur} aria-label="Mark start" onclick={() => void loop({ kind: 'mark', edge: 'start' })}>&gt;</Button>
       <input
         type="text" class={box} aria-label="bar1" placeholder="start" disabled={!active || !cur}
@@ -118,7 +118,9 @@
       />
       <Button variant="outline" class="{btn} w-12 px-0" disabled={!active || !cur} aria-label="Mark end" onclick={() => void loop({ kind: 'mark', edge: 'end' })}>&lt;</Button>
     </div>
-    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-2" role="group" aria-label="Loop playback">
+  </div>
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div class="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-2" role="group" aria-label="Loop playback">
       <Button class="{btn} w-16" disabled={!active || !complete} onclick={() => void loop({ kind: pl.transport.loop_playing ? 'stop' : 'play' })}>
         {pl.transport.loop_playing ? 'Stop' : 'Play'}
       </Button>
@@ -128,6 +130,6 @@
         onclick={() => cur && flags(cur.repeat, !cur.count_in)}>Count-In</Button>
       <TrainingPopover />
     </div>
+    <span class="line-clamp-2 min-h-5 min-w-0 flex-1 basis-48 text-base leading-tight {error ? 'text-destructive' : ''}" title={status || undefined} role="status" data-testid="loop-status">{status}</span>
   </div>
-  <span class="min-h-5 text-base {error ? 'text-destructive' : ''}" role="status" data-testid="loop-status">{status}</span>
 </div>

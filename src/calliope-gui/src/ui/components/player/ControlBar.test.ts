@@ -112,6 +112,22 @@ describe('BPM', () => {
   });
 });
 
+describe('BPM note', () => {
+  it('replaces the section message and goes away again', async () => {
+    await open(withTempo());
+    expect(screen.getByTestId('section-message')).toBeTruthy();
+    await type(input('BPM'), '19');
+    const note = screen.getByTestId('bpm-note');
+    expect(note.getAttribute('role')).toBe('alert');
+    expect(group('Sections').getByTestId('bpm-note')).toBe(note);
+    expect(screen.queryByTestId('section-message')).toBeNull();
+    await fireEvent.keyDown(input('BPM'), { key: 'Escape' });
+    await flush();
+    expect(screen.queryByTestId('bpm-note')).toBeNull();
+    expect(screen.getByTestId('section-message')).toBeTruthy();
+  });
+});
+
 describe('Speed group', () => {
   const box = () => input('Speed in percent');
   const actions = () => of('player_tempo').map((c) => c.action);
@@ -459,6 +475,25 @@ describe('player.json problems', () => {
     expect(screen.getByTestId('player-note').textContent).toContain('read-only');
     expect(screen.getByTestId('player-state-error').textContent).toContain('Could not save');
     expect(screen.getByTestId('placeholder').className).toContain('min-h-fit');
+  });
+
+  it('shows the loading, load error and audio error texts inside the placeholder box', async () => {
+    const box = () => within(screen.getByTestId('placeholder'));
+    await open(withTempo());
+    pl.status = 'loading';
+    pl.progress = 0.4;
+    await flush();
+    expect(box().getByRole('status').textContent).toBe('Loading... 40%');
+    pl.status = 'error';
+    pl.message = 'Cannot read the file';
+    await flush();
+    expect(box().getByRole('alert').textContent).toBe('Cannot read the file');
+    pl.status = 'active';
+    pl.audioError = 'No sound device';
+    await flush();
+    expect(box().getByRole('alert').textContent).toBe('No sound device');
+    expect(screen.getByTestId('placeholder').className).toContain('min-h-fit');
+    expect(box().queryByText(/gui-tablatures/)).toBeNull();
   });
 
   it('shows Loop On unpressed while it is disabled on a loop without an end', async () => {

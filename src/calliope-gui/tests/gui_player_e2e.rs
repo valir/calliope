@@ -27,7 +27,7 @@ const BLANK: (i32, i32) = (356, 47); // the "Play:" label: a click there only re
 const TRIGGER: (i32, i32) = (555, 47);
 const ITEM_X: i32 = 500;
 const ITEM_Y: [i32; 4] = [113, 167, 221, 275]; // Backing, Original mix, Vocals, Guitar
-const BPM: (i32, i32) = (534, 341);
+const BPM: (i32, i32) = (534, 287);
 const PLAY: (i32, i32) = (585, 629);
 const TO_START: (i32, i32) = (398, 629);
 const FF: (i32, i32) = (672, 629);
@@ -37,36 +37,36 @@ const SPEED_MINUS: (i32, i32) = (451, 696);
 const SPEED_BOX: (i32, i32) = (528, 696);
 const SPEED_PLUS: (i32, i32) = (633, 696);
 const SPEED_RESET: (i32, i32) = (713, 696);
-const TRAIN_OPEN: (i32, i32) = (1194, 485);
-const TRAIN_OPEN_1024: (i32, i32) = (689, 175); // 1024x640, tree shown, the Player pane scrolled to its end
-                                                // Loops group: the label, `+` (line 1), `>` and `<` (line 2), Play, Loop On and Count-In (line 3).
-const LOOP_ADD: (i32, i32) = (1009, 350);
-const MARK_START: (i32, i32) = (881, 418);
-const MARK_END: (i32, i32) = (1219, 418);
-const LOOP_PLAY: (i32, i32) = (889, 485);
-const LOOP_ON: (i32, i32) = (981, 485);
-const LOOP_COUNT_IN: (i32, i32) = (1090, 485);
-// The Sections group (name box next to the BPM in the title row, eight buttons (+ - x2 /2 Prev |< >| Next),
-// then Click and Count In, then the Start row: the offset field and Find start), the waveform (section 0 | the change bar at 8500 ms | section 1) and its labels.
-const SEC_NAME: (i32, i32) = (723, 341);
-const SEC_ADD: (i32, i32) = (373, 394);
-const SEC_REMOVE: (i32, i32) = (432, 394);
-const SEC_DOUBLE: (i32, i32) = (490, 394);
-const SEC_PREV: (i32, i32) = (607, 394);
-const SEC_START: (i32, i32) = (666, 394);
-const SEC_END: (i32, i32) = (724, 394);
-const SEC_NEXT: (i32, i32) = (782, 394);
-const SEC_CLICK: (i32, i32) = (384, 458);
-const SEC_COUNT_IN: (i32, i32) = (481, 458);
-const SEC_OFFSET: (i32, i32) = (432, 511);
-const WAVE_BAR: (i32, i32) = (729, 252);
-const WAVE_SECTION0: (i32, i32) = (450, 252);
-const WAVE_SECTION1: (i32, i32) = (1000, 252);
-const WAVE_LABEL0: (i32, i32) = (370, 286);
+const TRAIN_OPEN: (i32, i32) = (689, 530);
+const TRAIN_OPEN_1024: (i32, i32) = (689, 159); // 1024x640, tree shown, the Player pane scrolled to its end
+                                                // Loops group: the label, `+`, `>` and `<` (row 1), Play, Loop On and Count-In (row 2).
+const LOOP_ADD: (i32, i32) = (504, 467);
+const MARK_START: (i32, i32) = (770, 467);
+const MARK_END: (i32, i32) = (1219, 467);
+const LOOP_PLAY: (i32, i32) = (384, 530);
+const LOOP_ON: (i32, i32) = (476, 530);
+const LOOP_COUNT_IN: (i32, i32) = (585, 530);
+// The Sections group (title row: BPM, name box, the Start offset field, Find start and Detect BPM; second
+// row: eight buttons (+ - x2 /2 Prev |< >| Next), Click and Count In, the status), the waveform (section 0 | the change bar at 8500 ms | section 1) and its labels.
+const SEC_NAME: (i32, i32) = (708, 287);
+const SEC_ADD: (i32, i32) = (373, 341);
+const SEC_REMOVE: (i32, i32) = (429, 341);
+const SEC_DOUBLE: (i32, i32) = (485, 341);
+const SEC_PREV: (i32, i32) = (598, 341);
+const SEC_START: (i32, i32) = (654, 341);
+const SEC_END: (i32, i32) = (710, 341);
+const SEC_NEXT: (i32, i32) = (767, 341);
+const SEC_CLICK: (i32, i32) = (836, 341);
+const SEC_COUNT_IN: (i32, i32) = (933, 341);
+const SEC_OFFSET: (i32, i32) = (881, 287);
+const WAVE_BAR: (i32, i32) = (729, 198);
+const WAVE_SECTION0: (i32, i32) = (450, 198);
+const WAVE_SECTION1: (i32, i32) = (1000, 198);
+const WAVE_LABEL0: (i32, i32) = (370, 232);
 const REW: (i32, i32) = (489, 629);
-const FIND_START: (i32, i32) = (643, 511);
-const SEC_DETECT: (i32, i32) = (746, 511);
-const SEC_HALVE: (i32, i32) = (549, 394);
+const FIND_START: (i32, i32) = (1092, 287);
+const SEC_DETECT: (i32, i32) = (1195, 287);
+const SEC_HALVE: (i32, i32) = (542, 341);
 
 fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
@@ -905,8 +905,8 @@ fn wave_box(w: u32, h: u32, collapsed: bool) -> (i32, i32, i32, i32) {
     // at 1024 px with the tree shown the title wraps onto its own row
     let down = if !collapsed && w < 1280 { 35 } else { 0 };
     // at 800 px with the tree collapsed the tablature placeholder is as tall as the pane allows
-    // and the waveform sits just above the Sections and Loops row
-    let tall = if collapsed && h >= 800 { 72 } else { 0 };
+    // and the waveform sits just above the Sections group
+    let tall = if collapsed && h >= 800 { 18 } else { 0 };
     (left, w as i32 - 19, 180 + down + tall, 216 + down + tall)
 }
 
@@ -914,8 +914,8 @@ fn wave_box(w: u32, h: u32, collapsed: bool) -> (i32, i32, i32, i32) {
 fn train_pos(w: u32, h: u32, collapsed: bool) -> Option<(i32, i32)> {
     match (w, h, collapsed) {
         (1280, 800, true) => Some(TRAIN_OPEN),
-        (1280, 800, false) => Some((985, 459)),
-        (1024, 640, true) => Some((688, 344)),
+        (1280, 800, false) => Some((985, 454)),
+        (1024, 640, true) => Some((688, 326)),
         (1024, 640, false) => Some(TRAIN_OPEN_1024),
         _ => None,
     }
@@ -928,6 +928,17 @@ fn last_layout(app: &App) -> String {
         .rev()
         .find(|l| l.contains("player layout overflow="))
         .expect("a player layout line")
+}
+
+/// Sections and Loops are both as wide as Playback (one above the other) and nothing scrolls.
+fn assert_full_width(l: &str) {
+    assert_eq!(field(l, "overflow"), "0", "{l}");
+    let p = field(l, "playback_w");
+    assert_eq!(
+        (field(l, "sections_w"), field(l, "loops_w")),
+        (p.clone(), p),
+        "{l}"
+    );
 }
 
 /// "Section selected" (a click in section 1: its bar is drawn 4 px wide) and "overlay open" (its
@@ -1030,8 +1041,7 @@ fn visual_review() {
                     l.split("player layout ").nth(1).unwrap_or(&l)
                 ));
                 if w == 1280 && tree == "rail" {
-                    assert_eq!(field(&l, "loops_beside"), "1", "{l}");
-                    assert!(field(&l, "overflow").parse::<i32>().unwrap() <= 14, "{l}");
+                    assert_full_width(&l);
                 }
                 if sweep || tree == "shown" {
                     shot(&name(&sz, tree, "active"));
@@ -1096,7 +1106,7 @@ fn visual_review() {
     }
 }
 
-/// Phase 3: the compact layout (Sections beside Loops, nothing to scroll at 1280x800 with the tree
+/// Phase 3: the compact layout (Sections above Loops, nothing to scroll at 1280x800 with the tree
 /// folded), the Play count-in of the section under the playhead (and none elsewhere), the default
 /// loop end of `+` and the schema 5 file.
 #[test]
@@ -1119,17 +1129,11 @@ fn player_phase3() {
     pick(&mut app, &wid, &mut collapsed, "practice song", PL_PRACTICE);
     let cap = dirs.capture();
 
-    // 1. Layout: one row for Sections and Loops, no scrolling.
+    // 1. Layout: Sections and Loops at full width, no scrolling.
     ms(800);
     let l = last_layout(&app);
     println!("LAYOUT 1280x800 tree folded: {l}");
-    assert_eq!(field(&l, "loops_beside"), "1", "{l}");
-    let overflow: i32 = field(&l, "overflow").parse().unwrap();
-    // the plan's phase-1 scroll target: about 14 px at 1280x800 with the tree folded
-    assert!(
-        overflow <= 14,
-        "the Player pane scrolls by {overflow} px: {l}"
-    );
+    assert_full_width(&l);
     shot("player-p3-layout");
 
     // 2. Play inside section 2 (Count In on): the playhead moves to the next beat (10435.48 ms), six ticks at its
@@ -1276,8 +1280,7 @@ fn player_speed() {
     ms(800);
     let l = last_layout(&app);
     println!("LAYOUT 1280x800 tree folded: {l}");
-    assert_eq!(field(&l, "loops_beside"), "1", "{l}");
-    assert!(field(&l, "overflow").parse::<i32>().unwrap() <= 14, "{l}");
+    assert_full_width(&l);
     shot("player-speed-layout");
 
     // 2. Three steps down: 95, 90, 85; play 3 s from 1.0 s: 2.55 s of song, the pitch unchanged.
@@ -1384,7 +1387,7 @@ fn player_speed() {
     app.key(&wid, "space");
     app.wait_contains("player training-popover open"); // the focus is back on the button
     ms(300);
-    at(&app, &wid, WAVE_SECTION0); // the popover covers the waveform's right half
+    at(&app, &wid, (750, 198)); // section 0, right of the popover, which covers WAVE_SECTION0
     app.wait_contains("player training-popover close via=outside");
 
     // 7. A run: 60 % once, then 70 % until stopped. Loop Play sits under the closed popover: let its
@@ -1445,8 +1448,8 @@ fn player_speed() {
 }
 
 /// QA phase 3: the four size/tree cases of the layout. Whatever the size, no pane is wider than the Player
-/// pane (nothing clipped sideways), the two panes of row 1 do not overlap when they are side by side, and at
-/// 1280x800 with the tree folded Sections and Loops are side by side. Screenshots go to
+/// pane (nothing clipped sideways) and nothing scrolls sideways, Sections and Loops do not overlap when they are
+/// side by side, and at 1280x800 with the tree folded they are as wide as Playback. Screenshots go to
 /// `target/gui-shots/qa-p3-*.png` for a look.
 #[test]
 #[ignore]
@@ -1494,8 +1497,9 @@ fn qa_p3_layout_never_clips_sideways() {
             if field(&l, "loops_beside") == "1" {
                 assert!(sec + lp <= width, "side by side but overlapping: {l}");
             }
+            assert_eq!(num("hscroll"), 0, "{l}");
             if w == 1280 && tree == "rail" {
-                assert_eq!(field(&l, "loops_beside"), "1", "{l}");
+                assert_full_width(&l);
             }
             shot(&format!("qa-p3-{w}x{h}-{tree}"));
         }
@@ -1506,6 +1510,179 @@ fn qa_p3_layout_never_clips_sideways() {
         report.join("\n") + "\n",
     )
     .unwrap();
+    finish(&app);
+}
+
+/// A private X server with i3 that is larger than the display the other tests run on. While it lives,
+/// `DISPLAY` points at it (the tests of a binary run one after the other); dropping it stops both and
+/// restores the environment. Declare it before the `App` so that the app goes first.
+struct BigDisplay {
+    children: Vec<std::process::Child>,
+    saved: [(&'static str, Option<std::ffi::OsString>); 2],
+}
+
+impl BigDisplay {
+    fn start(dirs: &Dirs) -> BigDisplay {
+        use std::process::{Command, Stdio};
+        let n = (190..290)
+            .find(|n| {
+                !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+                    && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
+            })
+            .expect("a free display number");
+        let display = format!(":{n}");
+        let dir = dirs.base().join("big-display");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("xorg.conf"),
+            r#"Section "Device"
+  Identifier "d"
+  Driver "dummy"
+  VideoRam 256000
+EndSection
+Section "Monitor"
+  Identifier "m"
+  HorizSync 5-1000
+  VertRefresh 5-200
+  Modeline "2560x1600" 164.00 2560 2688 2952 3344 1600 1603 1609 1637 -hsync +vsync
+EndSection
+Section "Screen"
+  Identifier "s"
+  Device "d"
+  Monitor "m"
+  DefaultDepth 24
+  SubSection "Display"
+    Depth 24
+    Modes "2560x1600"
+    Virtual 2560 1600
+  EndSubSection
+EndSection
+Section "ServerLayout"
+  Identifier "l"
+  Screen "s"
+  Option "AutoAddDevices" "false"
+  Option "AutoEnableDevices" "false"
+EndSection
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("i3.conf"),
+            "font pango:monospace 8\ndefault_border none\ndefault_floating_border none\n",
+        )
+        .unwrap();
+        let mut server = if have("Xvfb") {
+            let mut c = Command::new("Xvfb");
+            c.args([&display, "-screen", "0", "2560x1600x24", "-nolisten", "tcp"]);
+            c
+        } else {
+            let mut c = Command::new("/usr/lib/Xorg");
+            c.arg(&display)
+                .arg("-config")
+                .arg(dir.join("xorg.conf"))
+                .args(["-noreset", "-nolisten", "tcp", "-novtswitch", "-sharevts"])
+                .arg("-logfile")
+                .arg(dir.join("xorg.log"));
+            c
+        };
+        let saved = ["DISPLAY", "I3SOCK"].map(|k| (k, std::env::var_os(k)));
+        let mut big = BigDisplay {
+            children: Vec::new(),
+            saved,
+        };
+        let quiet = |c: &mut Command| {
+            c.stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn")
+        };
+        big.children.push(quiet(&mut server));
+        std::env::set_var("DISPLAY", &display);
+        std::env::remove_var("I3SOCK");
+        let wait = |tool: &str, arg: &str| {
+            let end = Instant::now() + secs(20);
+            while !Command::new(tool)
+                .arg(arg)
+                .output()
+                .is_ok_and(|o| o.status.success())
+            {
+                assert!(Instant::now() < end, "{tool} {arg} on the big display");
+                ms(200);
+            }
+        };
+        wait("xdotool", "getdisplaygeometry");
+        big.children
+            .push(quiet(Command::new("i3").arg("-c").arg(dir.join("i3.conf"))));
+        wait("i3-msg", "-tget_version");
+        let size = Command::new("xdotool")
+            .arg("getdisplaygeometry")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&size.stdout).trim(), "2560 1600");
+        big
+    }
+}
+
+impl Drop for BigDisplay {
+    fn drop(&mut self) {
+        for c in self.children.iter_mut().rev() {
+            // SIGTERM, so that the X server removes its lock file.
+            let _ = std::process::Command::new("kill")
+                .arg(c.id().to_string())
+                .status();
+            let _ = c.wait();
+        }
+        for (k, v) in &self.saved {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+}
+
+/// Wide windows: from 1760 px of pane content (a window of 2111 px with the tree folded) Sections and
+/// Loops sit side by side, each still on two rows; just below that they are one above the other.
+/// Screenshots go to `target/gui-shots/player-wide-*.png` for a look.
+#[test]
+#[ignore]
+fn wide_window_side_by_side() {
+    if !ready() {
+        return;
+    }
+    let dirs = player_dirs("player_wide_window");
+    std::fs::write(
+        dirs.player_json(PL_PRACTICE),
+        r#"{"schema_version":5,"tempo":{"beats_per_bar":4,"segments":[
+            {"start_ms":500,"bpm":120,"name":"A rather long section name that is cut","count_in":true},
+            {"start_ms":8500,"bpm":93,"detected_ms":8500,"count_in":true}]},
+            "loops":[{"id":"a","start":{"ms":9000},"end":{"ms":11000},"repeat":true,"count_in":true}]}"#,
+    )
+    .unwrap();
+    let _display = BigDisplay::start(&dirs);
+    let (mut app, wid) = start_player(&dirs);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "practice song", PL_PRACTICE);
+    let moved = std::process::Command::new("xdotool")
+        .args(["windowmove", &wid, "0", "0"])
+        .status()
+        .unwrap();
+    assert!(moved.success());
+    for (w, beside, name) in [
+        (2560, "1", "player-wide-2560x1600"),
+        (2112, "1", "player-wide-above-threshold"),
+        (2108, "0", "player-wide-below-threshold"),
+    ] {
+        size(&wid, w, 1600);
+        settle();
+        ms(700);
+        let l = last_layout(&app);
+        println!("LAYOUT {w}x1600 tree folded: {l}");
+        assert_eq!(field(&l, "loops_beside"), beside, "{l}");
+        assert_eq!(field(&l, "overflow"), "0", "{l}");
+        assert_eq!(field(&l, "hscroll"), "0", "{l}");
+        shot(name);
+    }
     finish(&app);
 }
 
@@ -1661,8 +1838,7 @@ fn player_first_beat() {
 
     // 7. The button fits at 1280x800.
     let l = last_layout(&app);
-    assert_eq!(field(&l, "overflow"), "0", "{l}");
-    assert_eq!(field(&l, "loops_beside"), "1", "{l}");
+    assert_full_width(&l);
     finish(&app);
 
     // 8. The light theme (the found start is saved, so the track opens with its bar in place).
@@ -1694,13 +1870,9 @@ fn tuning_dirs(test: &str) -> Dirs {
     dirs
 }
 
-/// The layout assertion of the 1280x800 window with the tree folded: no overflow, Loops beside Sections.
+/// The layout assertion of the 1280x800 window with the tree folded.
 fn assert_tuning_layout(app: &App) {
-    let l = last_layout(app);
-    assert_eq!(field(&l, "overflow"), "0", "{l}");
-    assert_eq!(field(&l, "loops_beside"), "1", "{l}");
-    let w: i32 = field(&l, "sections_w").parse().unwrap();
-    assert!(w <= 496, "{l}");
+    assert_full_width(&last_layout(app));
 }
 
 /// The text of the frontend jump line for section `index` (waits for it).
