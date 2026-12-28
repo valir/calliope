@@ -182,9 +182,10 @@ Ctrl+L folds it to a narrow rail).
   is mounted, and the folder button next to it picks another one. The number is the one in the Loops box: it can
   change when loops are added or removed, and an existing file is only replaced after a question. Eject the
   Tascam before you unplug it.
-  To repeat a file on the DR-05XP: MENU > PLAY SETTING > REPEAT > 1 REPEAT, then start it from the main or the browse
-  screen. Playback started in the PB CONT screen stops at the end of the file: to change the speed, set it there,
-  go back to the main screen and start playback again; it then repeats at the new speed.
+  To repeat a file on the DR-05XP (a loop, or a whole track from the Export view): MENU > PLAY SETTING > REPEAT > 1
+  REPEAT, then start it from the main or the browse screen. Playback started in the PB CONT screen stops at the end of
+  the file: to change the speed, set it there, go back to the main screen and start playback again; it then repeats at
+  the new speed.
 * Speed (Playback pane): "-" and "+" change the speed in 5 % steps from 25 % to 200 % (keys "[" and "]"), the
   box takes a whole number, Reset returns to 100 %. The pitch stays the same, positions and loops stay in song
   time, and the metronome follows. With a tempo the pane shows the BPM being played. Speed training ("Train..."
@@ -198,9 +199,9 @@ Ctrl+L folds it to a narrow rail).
 
 ## Export
 
-The Export view (Alt+6) copies the backing track of the track selected in the tree to the BOSS RC-5
-or BOSS RC-500 loop station, or saves it as an MP3 or an OGG file. It needs `ffmpeg` and `ffprobe` and a tempo map
-(set it in the Player; a track without one cannot be exported). A stem track needs a saved mix (the
+The Export view (Alt+6) copies the backing track of the track selected in the tree to the BOSS RC-5 or BOSS RC-500
+loop station or to a Tascam player, or saves it as an MP3 or an OGG file. It needs `ffmpeg` and `ffprobe` and a
+tempo map (set it in the Player; a track without one cannot be exported). A stem track needs a saved mix (the
 Editor); a plain backing track is exported as it is.
 
 * "to BOSS RC-5": press the button, choose the root folder of the RC-5 drive (the one that holds
@@ -223,6 +224,16 @@ Editor); a plain backing track is exported as it is.
   Library shows an "RC-500" row. One track per memory and track: exporting to memory 7,
   track 2 removes the RC-500 entry of any other track on memory 7, track 2 (not track 1,
   and not the RC-5 entries).
+* "to Tascam": writes the whole track, with the count-in, to a Tascam player mounted as a USB drive,
+  as `MUSIC/backing/<Band>/<Album>/<NN - Title>.wav` (the same WAV as for the RC-5, about 21 MB per
+  minute). `NN` is the track's position in the album; without a position there is no number, and
+  without an album neither album folder nor number. A track without a band goes to `Unknown band`.
+  Characters that a FAT drive does not allow are replaced or removed, and an existing folder is reused
+  whatever its case. The drive is the one "To Tascam" in the Player uses: the first time, choose the
+  folder that holds `MUSIC`; after that it is used without asking while it is mounted, across restarts.
+  The line "To: <folder>" shows it and "Change..." picks another one, for both views. An existing file
+  is only replaced after a question. Eject the Tascam before you unplug it. To repeat the file on the
+  DR-05XP, see "To Tascam" under Player; it is the same for loops and whole tracks.
 * "MP3 file" / "OGG file": choose a folder; the file is named `Band - Title.mp3` (or `.ogg`) and
   carries the title, band, album, track number and year as tags.
 * Count-in: every export starts with silence, then a count-in of six ticks at the track's
@@ -236,12 +247,13 @@ Editor); a plain backing track is exported as it is.
   above the switch says which count-in will be written and how much it adds.
 * An existing file is only replaced after you confirm. Cancel stops a running export and leaves
   nothing behind.
-* What is remembered: after a successful export the track's `track.json` gets an `exports` entry
-  per kind: the RC-5 memory number, or the MP3 / OGG file path, and the time. The Library shows
-  them as read-only rows (RC-5, MP3, OGG; only the kinds exported) and the Export view as "Last:"
-  lines. Nothing else in the repository changes, and a pending edit in the Library is kept. If
-  the entry cannot be saved (for example a read-only track folder) the file is still written and
-  the Export view says so.
+* What is remembered: after a successful export the track's `track.json` gets an `exports` entry per
+  kind: the RC-5 memory number, the RC-500 memory and track, the Tascam path on the drive, or the
+  MP3 / OGG file path, and the time. The Library shows them as read-only rows (RC-5, RC-500, Tascam,
+  MP3, OGG; only the kinds exported) and the Export view as "Last:" lines (a long path is shortened
+  there; the tooltip has all of it). Nothing else in the repository changes, and a pending edit in
+  the Library is kept. If the entry cannot be saved (for example a read-only track folder) the file
+  is still written and the Export view says so.
 * Exporting again replaces the entry of that kind. The Memory box shows the track's remembered
   memory, so a re-export goes to the same place, and the folder dialog for MP3 / OGG starts in the
   folder of the last file of the track.

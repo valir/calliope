@@ -304,16 +304,15 @@
 - (gui-export-info) Export info. The Library track pane (read-only, never editable) gets one extra
   row after Modified for each kind that was exported, and none for a kind that was not: "RC-5"
   (`memory 7 (2026-10-24 18:30)`), "MP3" and "OGG" (`<path> (2026-10-24 18:30)`); the time is local
-  time, `YYYY-MM-DD HH:MM`. The Export view shows a muted "Last: memory 7, 2026-10-24" line (RC-5,
-  MP3 and OGG: each under its button) only for a kind that was exported, with the
-  path breaking anywhere so a long one wraps inside the pane. When the export succeeded but the
-  record could not be saved, an accent-colour line under the result tells why (the file is written
-  anyway). The Memory box follows the selected track (its recorded RC-5 memory, else the
-  last one used plus one); a refill after an export shows the memory just used. Measured: at 1280x800 the Export view
-  has no overflow with all three "Last:" lines. Each "Last:" line has a reserved height under its
-  button (one line for RC-5, two for MP3 and OGG), so the buttons sit at fixed y positions whatever the
-  text (a path of two lines or fewer moves nothing; a longer one pushes the rows below it down); at 1024x640 the Memory box sits under its button and the
-  pane scrolls. In the Library the rows are at the end of the scrolling field list.
+  time, `YYYY-MM-DD HH:MM`. The Export view shows a muted "Last: memory 7, 2026-10-24" line (RC-5: under its button;
+  MP3 and OGG: one under the other below their two buttons) only for a kind that was exported, with the path breaking
+  anywhere so a long one wraps inside the pane (shortened since gui-export-tascam, below). When the export succeeded
+  but the record could not be saved, an accent-colour line under the result tells why (the file is written anyway).
+  The Memory box follows the selected track (its recorded RC-5 memory, else the last one used plus one); a refill
+  after an export shows the memory just used. Measured: at 1280x800 the Export view has no overflow with all three
+  "Last:" lines. The "Last:" lines have reserved heights (one line for RC-5, four for MP3 and OGG together), so the
+  buttons sit at fixed y positions whatever the text; at 1024x640 the Memory box sits under its button and the pane
+  scrolls. In the Library the rows are at the end of the scrolling field list.
 - (gui-export-rc5-quick) Quicker RC-5 exports. The RC-5 block has a reserved "To:" row (min height 2 rem)
   between the button row and its "Last:" line, so the MP3 and OGG buttons sit 36 px lower than before and never jump.
   It is empty until an RC-5 export has succeeded in the current visit of the Export view; then it reads
@@ -342,19 +341,21 @@
   button positions above do not change). Measured (scrolling section `overflow` / `hscroll`): 1280x800 overflow 0,
   hscroll 0. At 1024x640 (the minimum window size) the Export pane scrolls vertically, by 230 to 244 px, with no
   horizontal scroll (hscroll 0); other views scroll there too.
-- (gui-export-rc500) BOSS RC-500 export. The "Export..." group is a grid of four blocks, inside a container query:
-  one column below 576 px of group width, two columns above (order RC-5, RC-500, MP3, OGG; at 1280x800 RC-5 and
-  RC-500 side by side, MP3 and OGG under them). The "to BOSS RC-500" button (11 rem wide like the others) has a
-  "Track 1 / Track 2" radio group beside it (Track 1 default), then the Memory box with Change... and a text-only
-  "To:" row, as for the RC-5; the "Last:" line reads "Last: memory 7, track 2, 2026-11-08". The RC-500 has its own quick
-  folder, memory and track, remembered in settings apart from the RC-5's; both follow the track's recorded export
-  (else the last used plus one). The Library track pane lists an "RC-500" row ("memory 7, track 2"). Measured
-  centres at 1280x800 (window coordinates, from the `export geometry` log line; guarded in `export_view_buttons`):
-  RC-5 (739, 308), RC-5 Memory (761, 358), RC-500 (1045, 308), RC-500 Memory (1067, 358), Track 1 (1158, 295),
-  Track 2 (1158, 322), MP3 (739, 488), OGG (1045, 488), slow switch (655, 216). Measured overflow / hscroll
-  (both "To:" rows, both "Last:" lines and the result line shown): 1280x800 overflow 0, hscroll 0; 1024x640 overflow 419,
-  hscroll 0 (single column, the pane scrolls vertically, allowed). Leaving the Export view ends the quick folders
-  of both devices, as before. No overflow lever was needed.
+- (gui-export-rc500) BOSS RC-500 export. The "Export..." group is a grid of four blocks, inside a container query: one
+  column below 576 px of group width, two columns above (order RC-5, RC-500, Tascam, then MP3 and OGG sharing the
+  fourth block; at 1280x800 RC-5 and RC-500 side by side, the Tascam and the two file buttons under them). The "to
+  BOSS RC-500" button (11 rem wide like the others) has a "Track 1 / Track 2" radio group beside it (Track 1 default),
+  then the Memory box with Change... and a text-only "To:" row, as for the RC-5; the "Last:" line reads "Last: memory
+  7, track 2, 2026-11-08". The RC-500 has its own quick folder, memory and track, remembered in settings apart from
+  the RC-5's; both follow the track's recorded export (else the last used plus one). The Library track pane lists an
+  "RC-500" row ("memory 7, track 2"). Measured centres at 1280x800 (window coordinates, from the `export geometry` log
+  line; guarded in `export_view_buttons`; as they are since gui-export-tascam, with the count-in text on two lines; on
+  one line, everything below it sits about 22 px higher): RC-5 (739, 313), RC-5 Memory (761, 362), RC-500 (1045, 313),
+  RC-500 Memory (1067, 362), Track 1 (1158, 299), Track 2 (1158, 326), Tascam (739, 493), its "Change..." (884, 493),
+  MP3 (1025, 493), OGG (1173, 493), slow switch (655, 225). Measured overflow / hscroll (every "To:", "Last:" and
+  result line shown): 1280x800 overflow 0 (pane width 668), hscroll 0; 1024x640 overflow 487 (width 412), hscroll 0
+  (single column, the pane scrolls vertically, allowed). Leaving the Export view ends the quick folders of both
+  devices, as before. No overflow lever was needed.
 - (gui-first-beat) Player waveform: the part before the first beat is dimmed (the background colour at 60 % over
   it). The first bar is drawn like the other bars, also at 0:00, with its BPM label to its right; it is dragged
   and moved by keys like the others, and its readout reads "+N/64 beat (time) from the found start". The "Find
@@ -401,8 +402,10 @@
     runs). Both rows of buttons keep their sizes.
   - **Button states:** disabled titles, first that applies: "Open a track first", "Set the loop end first", "An export is
     running". While a Tascam export runs it reads "Cancel"; the second click of a double click does not cancel.
-  - **Status beside the button** (up to two lines): the loop error, else "Exporting... 42 %", else the Training progress,
-    else "Export done", "Export failed" (destructive colour) or "Export cancelled".
+  - **Status beside the button** (up to two lines): the loop error, else "Exporting... 42 %" ("Exporting track... 42 %"
+    for a whole track started in the Export view), else the Training progress,
+    else "Export done", "Export failed" (destructive colour) or "Export cancelled". The end of a track export is not told
+    in the Player.
   - **Full text** in the tablature box (`role="status"`, or `alert` and destructive colour for errors; two lines alone,
     one line beside another message, full text as tooltip): "Written to <path>. Eject the Tascam before you unplug it.",
     "Export failed: <message>", "Export cancelled; nothing was written.", "Tascam folder: <path>", "Folder not changed:
@@ -410,9 +413,25 @@
   - **Folder and question:** the first export opens "Choose the Tascam drive (the folder that holds MUSIC)"; afterwards
     the remembered drive is used without a dialog while it still holds `MUSIC`. An existing file is only replaced after
     the Yes/No question, which names the path; leaving the view answers No.
-  - **Export view:** a running Tascam export shows its progress and Cancel there and disables its buttons, but its result
+  - **Export view:** a running loop export shows its progress and Cancel there and disables its buttons, but its result
     is told in the Player only.
   - **Wide windows:** a container query on the Player's control area (1760 px) puts Sections and Loops side by side, with
     equal heights: from a window of 2111 CSS px with the tree folded (about 2408 with it shown, computed). At 2560x1600
     tree folded: Sections 1145, Loops 1055, Playback 2209 px, `loops_beside=1`, To Tascam at (1951, 1388), the folder
     button at (2041, 1388). Display scaling counts: 2560x1600 at 200 % is 1280x800 CSS px, so the groups are stacked.
+- (gui-export-tascam) Export a whole track to the Tascam from the Export view.
+  - **Layout:** the second row of the "Export..." group is Tascam | MP3 and OGG. "to Tascam" (the size of the two looper
+    buttons) has "Change..." (small, outline) beside it, then "To: <drive>" and its "Last:" line. "MP3 file" and "OGG
+    file" share the other column's width, with their two "Last:" lines under them. To pay for the taller row, the gaps
+    between the pane's blocks, the Band / Album / Title rows and inside the group are smaller; no text or button is. A
+    sixth destination needs another layout.
+  - **Drive:** the one the Player's "To Tascam" uses. "To:" and "Change..." show only while there is a drive in use;
+    without one "to Tascam" opens the folder dialog. A refused "Change..." shows "Folder not changed: ...".
+  - **Result:** as for the other exports, "Written to <path>. Eject the Tascam before you unplug it."; an existing file
+    is only replaced after the Yes/No question.
+  - **"Last:" lines** of Tascam, MP3 and OGG take two lines at most. The Tascam's path is shown without
+    `MUSIC/backing/`. A path over 50 characters loses the end of its folder part, never its file name; the whole text is
+    the tooltip.
+  - **Library:** a "Tascam" row after "RC-500", with the path on the drive (`MUSIC/backing/...`) and the time. The
+    Tascam, MP3 and OGG rows are single-line read-only fields; a long value is cut at the right edge.
+  - **Measured:** the button centres and overflow are in the gui-export-rc500 bullet.

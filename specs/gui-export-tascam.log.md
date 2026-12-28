@@ -12,3 +12,5 @@ task 10 | The pane | implementer (sonnet) | done, except its click positions in 
 task 6 | Commands, the shared drive and the record | implementer (sonnet) | done
 task 7 | Headless acceptance tests | implementer (sonnet) | done
 task 11 | GUI test and visual review | implementer (sonnet) | done; export_mp3_and_ogg overflowed by 52 px with a very long folder: orchestrator shortens the folder in the "Last:" lines (two lines at most, whole text as tooltip)
+task 12 | Documentation | implementer (sonnet) | done
+reviewer | APPROVED, 7 minors: 6 to be fixed, a hanging mount goes to the report | reviewer | done
