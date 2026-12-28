@@ -1,5 +1,6 @@
 use super::*;
 use crate::export_job::{ExportPhase, ExportSnapshot};
+use crate::loop_cut::LoopCut;
 use crate::metronome::Click;
 use crate::picker::ScriptedPicker;
 use crate::tempo_store::FileTempoStore;
@@ -1096,4 +1097,225 @@ fn choose_rc500_folder_is_busy_during_an_export() {
     let job = rig.export.snapshot().unwrap().job;
     rig.export.cancel(&job);
     rig.wait();
+}
+
+// ---- a loop to the Tascam (gui-loop-export-tascam) ----
+
+const LOOP_NAME: &str = "Stem Mix - The Example Band - loop 2.wav";
+
+impl Rig {
+    fn tascam(&self, name: &str) -> PathBuf {
+        let b = self.home.join(name);
+        std::fs::create_dir_all(b.join("MUSIC")).unwrap();
+        b
+    }
+
+    /// Loop 2 of track 401 (its mix), one second from 0.25 s on.
+    fn take(&self) -> LoopTake {
+        LoopTake {
+            id: Self::id(401),
+            number: 2,
+            source: "mix".into(),
+            file: self
+                .repo
+                .join("tracks")
+                .join(Self::id(401))
+                .join("backings/backing.flac"),
+            cut: LoopCut {
+                from: 11025,
+                frames: 44100,
+                count_in: None,
+            },
+        }
+    }
+
+    fn prepare_loop(&self, settings: &SettingsStore) -> Result<Option<ExportPlan>, String> {
+        do_prepare_loop_export(
+            &self.st,
+            settings,
+            &self.export,
+            || Ok(self.take()),
+            Some(self.home.clone()),
+            &Self::id(401),
+        )
+    }
+
+    /// The settings of the other exports, which the Tascam must leave alone.
+    fn set_other_dirs(&self) {
+        self.settings.set_rc5_dir(Some("/a".into())).unwrap();
+        self.settings.set_rc500_dir(Some("/b".into())).unwrap();
+        self.settings.set_export_dir(Some("/c".into())).unwrap();
+    }
+
+    fn assert_other_dirs(&self) {
+        let s = self.settings.get();
+        assert_eq!(
+            (s.rc5_dir, s.rc500_dir, s.export_dir),
+            (Some("/a".into()), Some("/b".into()), Some("/c".into()))
+        );
+    }
+}
+
+#[test]
+fn loop_prepare_asks_once_and_remembers_the_drive() {
+    let rig = Rig::new();
+    rig.set_other_dirs();
+    let base = rig.tascam("drive");
+    rig.answer(&[format!("export-tascam {}", base.display())]);
+    let plan = rig.prepare_loop(&rig.settings).unwrap().unwrap();
+    assert_eq!(
+        plan.path,
+        base.join("MUSIC/practice")
+            .join(LOOP_NAME)
+            .display()
+            .to_string()
+    );
+    assert_eq!(
+        rig.picker.starts(),
+        [(DialogKind::ExportTascam, Some(rig.home.clone()))]
+    );
+    assert_eq!(rig.settings.get().tascam_dir, Some(base.clone()));
+
+    // No second question, also after a restart.
+    rig.answer(&["export-tascam CANCEL".into()]);
+    assert!(rig.prepare_loop(&rig.settings).unwrap().is_some());
+    let reopened = SettingsStore::open(rig.settings_path());
+    assert!(rig.prepare_loop(&reopened).unwrap().is_some());
+    assert_eq!(rig.picker.starts().len(), 1);
+
+    // `music` is not `MUSIC`: asked again; cancelled keeps the folder.
+    std::fs::rename(base.join("MUSIC"), base.join("music")).unwrap();
+    assert_eq!(rig.prepare_loop(&rig.settings).unwrap(), None);
+    assert_eq!(
+        rig.picker.starts()[1],
+        (DialogKind::ExportTascam, Some(base.clone()))
+    );
+    // The drive is gone, and the folder picked instead is refused and not remembered.
+    std::fs::remove_dir_all(&base).unwrap();
+    let plain = rig.home.join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    rig.answer(&[format!("export-tascam {}", plain.display())]);
+    let e = rig.prepare_loop(&rig.settings).unwrap_err();
+    assert!(e.starts_with("No MUSIC folder"), "{e}");
+    assert_eq!(
+        rig.picker.starts()[2],
+        (DialogKind::ExportTascam, Some(rig.home.clone()))
+    );
+    assert_eq!(rig.settings.get().tascam_dir, Some(base));
+    rig.assert_other_dirs();
+}
+
+#[test]
+fn loop_prepare_refusals_open_no_dialog() {
+    let rig = Rig::with(ExportState::new(Box::new(real_tools)).with_pace(5.0));
+    let e = do_prepare_loop_export(
+        &rig.st,
+        &rig.settings,
+        &rig.export,
+        || Err("Set the loop end first".into()),
+        Some(rig.home.clone()),
+        &Rig::id(401),
+    )
+    .unwrap_err();
+    assert_eq!(e, "Set the loop end first");
+    assert!(rig.picker.starts().is_empty());
+
+    // While an export runs: the loop is not read, nothing is asked.
+    let b = rig.base("B");
+    rig.answer(&[format!("export-rc5 {}", b.display())]);
+    let plan = rig.prepare(401, Rig::rc5("3")).unwrap().unwrap();
+    rig.start(&plan.token, false).unwrap();
+    let starts = rig.picker.starts().len();
+    let e = do_prepare_loop_export(
+        &rig.st,
+        &rig.settings,
+        &rig.export,
+        || panic!("the loop is not taken while busy"),
+        None,
+        &Rig::id(401),
+    )
+    .unwrap_err();
+    assert_eq!(e, BUSY_MESSAGE);
+    assert_eq!(
+        do_choose_tascam_folder(&rig.st, &rig.settings, &rig.export, None).unwrap_err(),
+        BUSY_MESSAGE
+    );
+    assert_eq!(rig.picker.starts().len(), starts);
+    let job = rig.export.snapshot().unwrap().job;
+    rig.export.cancel(&job);
+    rig.wait();
+}
+
+#[test]
+fn choose_tascam_folder_cases() {
+    let rig = Rig::new();
+    rig.set_other_dirs();
+    let choose =
+        || do_choose_tascam_folder(&rig.st, &rig.settings, &rig.export, Some(rig.home.clone()));
+    rig.answer(&["export-tascam CANCEL".into()]);
+    assert_eq!(choose(), Ok(None));
+    assert_eq!(rig.settings.get().tascam_dir, None);
+
+    let base = rig.tascam("drive");
+    rig.answer(&[format!("export-tascam {}", base.display())]);
+    assert_eq!(choose(), Ok(Some(base.to_string_lossy().into_owned())));
+    assert_eq!(rig.settings.get().tascam_dir, Some(base.clone()));
+
+    let plain = rig.home.join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    rig.answer(&[format!("export-tascam {}", plain.display())]);
+    assert!(choose().unwrap_err().ends_with("is the Tascam mounted?"));
+    assert_eq!(rig.settings.get().tascam_dir, Some(base.clone()));
+    assert_eq!(
+        rig.picker.starts().last().unwrap(),
+        &(DialogKind::ExportTascam, Some(base.clone()))
+    );
+    // Choosing exports nothing and writes nothing.
+    assert_eq!(rig.export.snapshot(), None);
+    assert!(!base.join("MUSIC/practice").exists());
+    rig.assert_other_dirs();
+}
+
+#[test]
+fn a_finished_loop_export_records_nothing() {
+    let rig = Rig::new();
+    let base = rig.tascam("drive");
+    let track_json = rig
+        .repo
+        .join("tracks")
+        .join(Rig::id(401))
+        .join("track.json");
+    let before = std::fs::read(&track_json).unwrap();
+    rig.answer(&[format!("export-tascam {}", base.display())]);
+    let plan = rig.prepare_loop(&rig.settings).unwrap().unwrap();
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = events.clone();
+    do_start_export(
+        &rig.st,
+        &rig.export,
+        &FileTempoStore,
+        &plan.token,
+        false,
+        Arc::new(move |e| seen.lock().unwrap().push(e)),
+        Box::new(|_, _| panic!("a loop has no memory to remember")),
+    )
+    .unwrap();
+    let s = rig.wait();
+    assert_eq!((s.phase, s.info_error), (ExportPhase::Done, None));
+    assert!(base.join("MUSIC/practice").join(LOOP_NAME).is_file());
+    // The `done` event is published right after the snapshot turns done.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        events.lock().unwrap().last(),
+        Some(ExportEvent::Done { .. })
+    ) {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let root = rig.repo.to_string_lossy();
+    assert!(matches!(
+        events.lock().unwrap().last(),
+        Some(ExportEvent::Done { root: r, records, .. }) if *r == root && records.is_empty()
+    ));
+    assert_eq!(std::fs::read(&track_json).unwrap(), before);
 }

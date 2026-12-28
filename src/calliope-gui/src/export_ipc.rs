@@ -1,5 +1,6 @@
 //! Export commands (plan section 2.8): `export_info` for the pane, `prepare_export` (checks, folder
-//! dialog, plan), `start_export`, `cancel_export`, `get_export` / `watch_export`. The `do_*`
+//! dialog, plan), `start_export`, `cancel_export`, `get_export` / `watch_export`, and for a loop to
+//! the Tascam `prepare_loop_export` and `choose_tascam_folder`. The `do_*`
 //! functions hold the logic and take the managed state as parameters, so tests can call them.
 
 use std::path::{Path, PathBuf};
@@ -10,16 +11,20 @@ use tauri::Manager;
 
 use crate::export_audio::{LEAD_BEATS, SLOW_SPACING};
 use crate::export_job::{
-    check_looper_base, ExportEvent, ExportPlan, ExportSnapshot, ExportState, Finished, OnDone,
-    PlanInput, Recorded, Sink, TargetReq, BUSY_MESSAGE, STALE_MESSAGE,
+    check_looper_base, check_tascam_base, ExportEvent, ExportPlan, ExportSnapshot, ExportState,
+    Finished, LoopPlanInput, OnDone, PlanInput, Recorded, Sink, TargetReq, BUSY_MESSAGE,
+    STALE_MESSAGE,
 };
 use crate::export_record::{ExportEntry, TrackExports};
 use crate::export_rules::{self, ExportKind, NO_TEMPO_REASON};
 use crate::import_job::{locked, RepoLock};
 use crate::ipc::RepoState;
+use crate::loop_cut::LoopTake;
 use crate::picker::{DialogKind, FolderReq};
+use crate::player_ipc::PlayerHost;
 use crate::repository::{Repository, TrackRecord};
-use crate::settings::SettingsStore;
+use crate::settings::{Settings, SettingsStore};
+use crate::tempo_map::TempoMap;
 use crate::tempo_store::TempoStore;
 use crate::track_meta;
 
@@ -147,6 +152,31 @@ pub fn do_export_info(
 
 const RC5_TITLE: &str = "Choose the RC-5 drive (its root folder)";
 const RC500_TITLE: &str = "Choose the RC-500 drive (its root folder)";
+const TASCAM_TITLE: &str = "Choose the Tascam drive (the folder that holds MUSIC)";
+
+/// The folder remembered in the settings for `kind` (MP3 and OGG share one).
+fn remembered_dir(s: &Settings, kind: ExportKind) -> Option<PathBuf> {
+    match kind {
+        ExportKind::Rc5 => s.rc5_dir.clone(),
+        ExportKind::Rc500 => s.rc500_dir.clone(),
+        ExportKind::Tascam => s.tascam_dir.clone(),
+        ExportKind::Mp3 | ExportKind::Ogg => s.export_dir.clone(),
+    }
+}
+
+fn remember_dir(
+    settings: &SettingsStore,
+    kind: ExportKind,
+    dir: PathBuf,
+) -> std::io::Result<Settings> {
+    let dir = Some(dir);
+    match kind {
+        ExportKind::Rc5 => settings.set_rc5_dir(dir),
+        ExportKind::Rc500 => settings.set_rc500_dir(dir),
+        ExportKind::Tascam => settings.set_tascam_dir(dir),
+        ExportKind::Mp3 | ExportKind::Ogg => settings.set_export_dir(dir),
+    }
+}
 
 /// Logs the dialog start and opens the folder dialog.
 fn pick(
@@ -270,12 +300,7 @@ pub fn do_prepare_export(
                     "Choose a folder for the MP3/OGG file",
                 ),
             };
-            let s = settings.get();
-            let remembered = match kind {
-                ExportKind::Rc5 => s.rc5_dir,
-                ExportKind::Rc500 => s.rc500_dir,
-                _ => s.export_dir,
-            };
+            let remembered = remembered_dir(&settings.get(), kind);
             let (from, start_dir) = match kind {
                 ExportKind::Rc5 | ExportKind::Rc500 => {
                     export_rules::start_dir(remembered.as_deref(), home.as_deref())
@@ -309,12 +334,7 @@ pub fn do_prepare_export(
         tempo: &tempo,
     })?;
     if !skipped && chosen.is_absolute() {
-        let saved = match kind {
-            ExportKind::Rc5 => settings.set_rc5_dir(Some(chosen.clone())),
-            ExportKind::Rc500 => settings.set_rc500_dir(Some(chosen.clone())),
-            _ => settings.set_export_dir(Some(chosen.clone())),
-        };
-        match saved {
+        match remember_dir(settings, kind, chosen.clone()) {
             Ok(_) => eprintln!(
                 "calliope: export remembered kind={} dir={}",
                 match kind {
@@ -322,6 +342,76 @@ pub fn do_prepare_export(
                     ExportKind::Rc500 => "rc500",
                     _ => "file",
                 },
+                chosen.display()
+            ),
+            Err(e) => eprintln!("calliope: could not save settings: {e}"),
+        }
+    }
+    Ok(Some(plan))
+}
+
+/// Takes the current loop, finds the Tascam drive (the remembered folder while it passes the check,
+/// else the dialog) and plans its export. `take` runs before any dialog, so no lock of the player is
+/// held while one is open. `Ok(None)` = the dialog was cancelled. A folder picked in the dialog is
+/// remembered once it passed the checks.
+pub fn do_prepare_loop_export(
+    repo: &RepoState,
+    settings: &SettingsStore,
+    export: &ExportState,
+    take: impl FnOnce() -> Result<LoopTake, String>,
+    home: Option<PathBuf>,
+    id: &str,
+) -> Result<Option<ExportPlan>, String> {
+    let kind = ExportKind::Tascam;
+    if export.is_running() {
+        return refused(kind, "busy", BUSY_MESSAGE);
+    }
+    let take = match take() {
+        Ok(t) => t,
+        Err(e) => return refused(kind, "loop", e),
+    };
+    export.require(kind)?;
+    let (rec, track_dir) = load(repo, id)?;
+    let remembered = remembered_dir(&settings.get(), kind);
+    let quick = remembered
+        .clone()
+        .filter(|d| check_tascam_base(d, &repo.current_root()).is_ok());
+    let skipped = quick.is_some();
+    let chosen = match quick {
+        Some(dir) => {
+            eprintln!(
+                "calliope: dialog skipped kind={} dir={}",
+                DialogKind::ExportTascam.as_str(),
+                dir.display()
+            );
+            dir
+        }
+        None => {
+            let (from, start_dir) = export_rules::start_dir(remembered.as_deref(), home.as_deref());
+            let Some(chosen) = pick(
+                repo,
+                DialogKind::ExportTascam,
+                TASCAM_TITLE,
+                from,
+                start_dir,
+            ) else {
+                return Ok(None);
+            };
+            chosen
+        }
+    };
+    let plan = export.plan_loop(LoopPlanInput {
+        track: &rec,
+        take,
+        chosen: &chosen,
+        repo_root: &repo.current_root(),
+        track_dir,
+    })?;
+    if !skipped && chosen.is_absolute() {
+        match remember_dir(settings, kind, chosen.clone()) {
+            Ok(_) => eprintln!(
+                "calliope: export remembered kind={} dir={}",
+                kind.as_str(),
                 chosen.display()
             ),
             Err(e) => eprintln!("calliope: could not save settings: {e}"),
@@ -352,6 +442,17 @@ pub fn do_choose_rc500_folder(
     do_choose_folder(ExportKind::Rc500, repo, settings, export, home)
 }
 
+/// The folder button next to "To Tascam": the same for the Tascam drive (it has no quick folder:
+/// the setting is all there is).
+pub fn do_choose_tascam_folder(
+    repo: &RepoState,
+    settings: &SettingsStore,
+    export: &ExportState,
+    home: Option<PathBuf>,
+) -> Result<Option<String>, String> {
+    do_choose_folder(ExportKind::Tascam, repo, settings, export, home)
+}
+
 fn do_choose_folder(
     kind: ExportKind,
     repo: &RepoState,
@@ -359,37 +460,36 @@ fn do_choose_folder(
     export: &ExportState,
     home: Option<PathBuf>,
 ) -> Result<Option<String>, String> {
-    let rc500 = kind == ExportKind::Rc500;
     if export.is_running() {
         return refused(kind, "busy", BUSY_MESSAGE);
     }
     let (from, start_dir) = match export.quick_dir(kind).filter(|q| q.is_dir()) {
         Some(q) => ("quick", Some(q)),
         None => {
-            let s = settings.get();
-            let remembered = if rc500 { s.rc500_dir } else { s.rc5_dir };
+            let remembered = remembered_dir(&settings.get(), kind);
             export_rules::start_dir(remembered.as_deref(), home.as_deref())
         }
     };
-    let (dialog, title) = if rc500 {
-        (DialogKind::ExportRc500, RC500_TITLE)
-    } else {
-        (DialogKind::ExportRc5, RC5_TITLE)
+    let (dialog, title) = match kind {
+        ExportKind::Rc500 => (DialogKind::ExportRc500, RC500_TITLE),
+        ExportKind::Tascam => (DialogKind::ExportTascam, TASCAM_TITLE),
+        _ => (DialogKind::ExportRc5, RC5_TITLE),
     };
     let Some(chosen) = pick(repo, dialog, title, from, start_dir) else {
         return Ok(None);
     };
-    if let Err((reason, message)) = check_looper_base(kind, &chosen, &repo.current_root()) {
+    let root = repo.current_root();
+    let checked = if kind == ExportKind::Tascam {
+        check_tascam_base(&chosen, &root)
+    } else {
+        check_looper_base(kind, &chosen, &root)
+    };
+    if let Err((reason, message)) = checked {
         return refused(kind, reason, message);
     }
     export.set_quick_dir(kind, chosen.clone());
     if chosen.is_absolute() {
-        let saved = if rc500 {
-            settings.set_rc500_dir(Some(chosen.clone()))
-        } else {
-            settings.set_rc5_dir(Some(chosen.clone()))
-        };
-        match saved {
+        match remember_dir(settings, kind, chosen.clone()) {
             Ok(_) => eprintln!(
                 "calliope: export remembered kind={} dir={}",
                 kind.as_str(),
@@ -398,10 +498,12 @@ fn do_choose_folder(
             Err(e) => eprintln!("calliope: could not save settings: {e}"),
         }
     }
-    if rc500 {
-        eprintln!("calliope: export quick kind=rc500 dir={}", chosen.display());
-    } else {
-        eprintln!("calliope: export quick dir={}", chosen.display());
+    match kind {
+        ExportKind::Rc500 => {
+            eprintln!("calliope: export quick kind=rc500 dir={}", chosen.display())
+        }
+        ExportKind::Rc5 => eprintln!("calliope: export quick dir={}", chosen.display()),
+        _ => {}
     }
     Ok(Some(chosen.to_string_lossy().into_owned()))
 }
@@ -489,7 +591,8 @@ pub fn record_finished(lock: &dyn RepoLock, root: &Path, f: &Finished, at: &str)
 
 /// Starts the planned export with the tempo map as it is now (read from the planned track's directory). When it is done, `remember`
 /// runs with the memory (RC-5 and RC-500 only), then the export info is recorded in the plan's own
-/// repository; both before the `done` event.
+/// repository; both before the `done` event. A loop export uses neither the tempo map nor the
+/// slow switch and records nothing.
 pub fn do_start_export(
     repo: &RepoState,
     export: &ExportState,
@@ -503,6 +606,14 @@ pub fn do_start_export(
         eprintln!("calliope: export refused target=none reason=stale");
         return Err(STALE_MESSAGE.into());
     };
+    if plan.kind == ExportKind::Tascam {
+        let root = plan.repo_root.to_string_lossy().into_owned();
+        let on_done: OnDone = Box::new(move |_| Recorded {
+            root,
+            ..Recorded::default()
+        });
+        return export.start(token, overwrite, &TempoMap::default(), false, sink, on_done);
+    }
     // The track directory is the one the plan was made for, not the current repository root.
     let tempo = store.load(&plan.id, &plan.track_dir)?;
     // The switch is read now, like the tempo map, so the file matches what the pane shows.
@@ -606,6 +717,38 @@ pub async fn choose_rc5_folder(app: tauri::AppHandle) -> Result<Option<String>, 
 pub async fn choose_rc500_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     blocking(move || {
         do_choose_rc500_folder(
+            &app.state::<RepoState>(),
+            &app.state::<SettingsStore>(),
+            &app.state::<ExportState>(),
+            app.path().home_dir().ok(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn prepare_loop_export(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Option<ExportPlan>, String> {
+    blocking(move || {
+        let host = app.state::<Arc<PlayerHost>>();
+        do_prepare_loop_export(
+            &app.state::<RepoState>(),
+            &app.state::<SettingsStore>(),
+            &app.state::<ExportState>(),
+            || host.with(|m| m.loop_take(&id)),
+            app.path().home_dir().ok(),
+            &id,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn choose_tascam_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    blocking(move || {
+        do_choose_tascam_folder(
             &app.state::<RepoState>(),
             &app.state::<SettingsStore>(),
             &app.state::<ExportState>(),
