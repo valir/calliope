@@ -54,6 +54,8 @@ pub enum TargetReq {
     },
     Mp3,
     Ogg,
+    /// The whole track to the Tascam drive.
+    Tascam,
 }
 
 impl TargetReq {
@@ -63,6 +65,7 @@ impl TargetReq {
             TargetReq::Rc500 { .. } => ExportKind::Rc500,
             TargetReq::Mp3 => ExportKind::Mp3,
             TargetReq::Ogg => ExportKind::Ogg,
+            TargetReq::Tascam => ExportKind::Tascam,
         }
     }
 }

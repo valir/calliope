@@ -654,6 +654,34 @@ fn start_records_all_kinds_and_clears_the_other_holder() {
     assert!(!ex.rc5.unwrap().at.is_empty());
     assert_eq!(rig.info(401).last.rc5.unwrap().memory, 7);
 
+    // The Tascam: its path is relative to the drive, and only `exports` changes.
+    let drive = rig.tascam("drive");
+    let track_json = || -> (String, serde_json::Value) {
+        let path = rig
+            .repo
+            .join("tracks")
+            .join(Rig::id(401))
+            .join("track.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("exports");
+        let rec = Repository::new(&rig.repo)
+            .load_record(&Rig::id(401))
+            .unwrap();
+        (rec.revision, v)
+    };
+    let before = track_json();
+    let s = rig.export_to(401, TargetReq::Tascam, "export-tascam", &drive);
+    assert_eq!((s.phase, s.info_error), (ExportPhase::Done, None));
+    assert!(drive.join(TRACK_PATH).is_file());
+    let entry = rig.exports(401).tascam.unwrap();
+    assert_eq!(entry.path, TRACK_PATH);
+    assert!(!entry.at.is_empty());
+    assert_eq!(rig.info(401).last.tascam.unwrap(), entry);
+    assert_eq!(track_json(), before);
+    let ex = rig.exports(401);
+    assert!(ex.rc5.is_some() && ex.mp3.is_some() && ex.ogg.is_some());
+
     // Another track to the same memory takes it over; the first keeps its MP3/OGG.
     let s = rig.export_to(403, Rig::rc5("7"), "export-rc5", &base);
     assert_eq!((s.phase, s.info_error), (ExportPhase::Done, None));
@@ -729,6 +757,8 @@ fn target_without_reuse_deserializes() {
     let t: TargetReq =
         serde_json::from_str(r#"{"kind":"rc5","memory":"7","reuse":"/m/B"}"#).unwrap();
     assert_eq!(Rig::rc5_reuse("7", Some(Path::new("/m/B"))), t);
+    let t: TargetReq = serde_json::from_str(r#"{"kind":"tascam"}"#).unwrap();
+    assert_eq!(TargetReq::Tascam, t);
 }
 
 #[test]
@@ -1320,4 +1350,136 @@ fn a_finished_loop_export_records_nothing() {
         Some(ExportEvent::Done { root: r, records, .. }) if *r == root && records.is_empty()
     ));
     assert_eq!(std::fs::read(&track_json).unwrap(), before);
+}
+
+// ---- a whole track to the Tascam (gui-export-tascam) ----
+
+const TRACK_PATH: &str = "MUSIC/backing/The Example Band/Export Tests/03 - Stem Mix.wav";
+
+impl Rig {
+    fn prepare_track(&self, settings: &SettingsStore) -> Result<Option<ExportPlan>, String> {
+        do_prepare_export(
+            &self.st,
+            settings,
+            &self.export,
+            &FileTempoStore,
+            Some(self.home.clone()),
+            &Self::id(401),
+            TargetReq::Tascam,
+        )
+    }
+}
+
+#[test]
+fn tascam_drive_is_asked_once_for_tracks_and_loops() {
+    #[derive(Debug, Clone, Copy)]
+    enum First {
+        Track,
+        Loop,
+        Change,
+    }
+    for first in [First::Track, First::Loop, First::Change] {
+        let rig = Rig::new();
+        rig.set_other_dirs();
+        assert_eq!(rig.info(401).tascam_dir, None);
+        let base = rig.tascam("drive");
+        rig.answer(&[format!("export-tascam {}", base.display())]);
+        match first {
+            First::Track => {
+                let plan = rig.prepare_track(&rig.settings).unwrap().unwrap();
+                assert_eq!(plan.path, base.join(TRACK_PATH).display().to_string());
+                assert_eq!(plan.base, base.to_string_lossy());
+            }
+            First::Loop => {
+                rig.prepare_loop(&rig.settings).unwrap().unwrap();
+            }
+            First::Change => {
+                do_choose_tascam_folder(
+                    &rig.st,
+                    &rig.settings,
+                    &rig.export,
+                    Some(rig.home.clone()),
+                )
+                .unwrap()
+                .unwrap();
+            }
+        }
+        assert_eq!(
+            rig.settings.get().tascam_dir,
+            Some(base.clone()),
+            "{first:?}"
+        );
+
+        rig.answer(&["export-tascam CANCEL".into()]);
+        let reopened = SettingsStore::open(rig.settings_path());
+        for settings in [&rig.settings, &reopened] {
+            assert!(rig.prepare_track(settings).unwrap().is_some(), "{first:?}");
+            assert!(rig.prepare_loop(settings).unwrap().is_some(), "{first:?}");
+        }
+        assert_eq!(
+            rig.picker.starts(),
+            [(DialogKind::ExportTascam, Some(rig.home.clone()))],
+            "{first:?}"
+        );
+        assert_eq!(rig.info(401).tascam_dir, base.to_str().map(String::from));
+        rig.assert_other_dirs();
+    }
+}
+
+#[test]
+fn tascam_track_without_music_asks_again() {
+    let rig = Rig::new();
+    rig.set_other_dirs();
+    let base = rig.tascam("drive");
+    rig.settings.set_tascam_dir(Some(base.clone())).unwrap();
+    assert_eq!(rig.info(401).tascam_dir, base.to_str().map(String::from));
+    std::fs::remove_dir(base.join("MUSIC")).unwrap();
+    assert_eq!(rig.info(401).tascam_dir, None);
+    // A track that cannot be exported still says which drive is in use: none here.
+    assert_eq!(rig.info(402).tascam_dir, None);
+
+    rig.answer(&["export-tascam CANCEL".into()]);
+    assert_eq!(rig.prepare_track(&rig.settings).unwrap(), None);
+    assert_eq!(
+        rig.picker.starts(),
+        [(DialogKind::ExportTascam, Some(base.clone()))]
+    );
+    let plain = rig.home.join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    rig.answer(&[format!("export-tascam {}", plain.display())]);
+    let e = rig.prepare_track(&rig.settings).unwrap_err();
+    assert!(e.starts_with("No MUSIC folder"), "{e}");
+    assert_eq!(rig.picker.starts().len(), 2);
+    assert_eq!(rig.settings.get().tascam_dir, Some(base.clone()));
+    assert_eq!(std::fs::read_dir(&plain).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
+    rig.assert_other_dirs();
+}
+
+#[test]
+fn tascam_track_refusals_open_no_dialog() {
+    let rig = Rig::with(ExportState::new(Box::new(real_tools)).with_pace(5.0));
+    assert_eq!(
+        rig.prepare(410, TargetReq::Tascam).unwrap_err(),
+        NO_TEMPO_REASON
+    );
+    assert_eq!(
+        rig.prepare(402, TargetReq::Tascam).unwrap_err(),
+        "No mix saved yet: save one in the Editor"
+    );
+    assert!(rig.picker.starts().is_empty());
+
+    let b = rig.base("B");
+    rig.answer(&[format!("export-rc5 {}", b.display())]);
+    let plan = rig.prepare(401, Rig::rc5("3")).unwrap().unwrap();
+    rig.start(&plan.token, false).unwrap();
+    let starts = rig.picker.starts().len();
+    assert_eq!(
+        rig.prepare(401, TargetReq::Tascam).unwrap_err(),
+        BUSY_MESSAGE
+    );
+    assert_eq!(rig.picker.starts().len(), starts);
+    let job = rig.export.snapshot().unwrap().job;
+    rig.export.cancel(&job);
+    rig.wait();
 }

@@ -63,6 +63,8 @@ pub struct ExportInfo {
     pub rc500_track: u8,
     /// The track's recorded exports, as read now.
     pub last: TrackExports,
+    /// The remembered Tascam drive, when it passes the checks now.
+    pub tascam_dir: Option<String>,
 }
 
 /// The record of `id` and its folder, read under the repository lock.
@@ -121,6 +123,7 @@ pub fn do_export_info(
         rc500_memory,
         rc500_track,
         last: rec.exports.clone(),
+        tascam_dir: usable_tascam_dir(repo, settings).map(|d| d.to_string_lossy().into_owned()),
     };
     let src = match export_rules::export_source(&rec) {
         Ok(s) => s,
@@ -211,6 +214,41 @@ fn pick(
     })
 }
 
+/// The remembered Tascam drive, while it passes the checks.
+fn usable_tascam_dir(repo: &RepoState, settings: &SettingsStore) -> Option<PathBuf> {
+    let dir = settings.get().tascam_dir?;
+    check_tascam_base(&dir, &repo.current_root())
+        .is_ok()
+        .then_some(dir)
+}
+
+/// The drive of both Tascam exports: the remembered folder while it passes the checks, without a
+/// dialog (`true`), else the folder picked in the dialog. `None` = the dialog was cancelled.
+fn tascam_drive(
+    repo: &RepoState,
+    settings: &SettingsStore,
+    home: Option<&Path>,
+) -> Option<(PathBuf, bool)> {
+    if let Some(dir) = usable_tascam_dir(repo, settings) {
+        eprintln!(
+            "calliope: dialog skipped kind={} dir={}",
+            DialogKind::ExportTascam.as_str(),
+            dir.display()
+        );
+        return Some((dir, true));
+    }
+    let remembered = settings.get().tascam_dir;
+    let (from, start_dir) = export_rules::start_dir(remembered.as_deref(), home);
+    let chosen = pick(
+        repo,
+        DialogKind::ExportTascam,
+        TASCAM_TITLE,
+        from,
+        start_dir,
+    )?;
+    Some((chosen, false))
+}
+
 fn refused<T>(kind: ExportKind, reason: &str, message: impl Into<String>) -> Result<T, String> {
     eprintln!(
         "calliope: export refused target={} reason={reason}",
@@ -221,7 +259,8 @@ fn refused<T>(kind: ExportKind, reason: &str, message: impl Into<String>) -> Res
 
 /// Everything that can be checked without a folder, then the folder dialog (starting in the
 /// recorded or remembered folder, else `home`), then `ExportState::plan`. `Ok(None)` = the dialog was
-/// cancelled. The picked folder is remembered once it passed the checks.
+/// cancelled. The picked folder is remembered once it passed the checks. A track to the Tascam
+/// takes its drive from `tascam_drive`.
 pub fn do_prepare_export(
     repo: &RepoState,
     settings: &SettingsStore,
@@ -299,43 +338,40 @@ pub fn do_prepare_export(
             }
         }
     }
-    let skipped = quick.is_some();
-    let chosen = match quick {
-        Some(dir) => dir,
-        None => {
-            let (dialog, title) = match kind {
-                ExportKind::Rc5 => (DialogKind::ExportRc5, RC5_TITLE),
-                ExportKind::Rc500 => (DialogKind::ExportRc500, RC500_TITLE),
-                ExportKind::Tascam | ExportKind::TascamLoop => {
-                    (DialogKind::ExportTascam, TASCAM_TITLE)
-                }
-                _ => (
-                    DialogKind::ExportAudio,
-                    "Choose a folder for the MP3/OGG file",
-                ),
-            };
-            let remembered = remembered_dir(&settings.get(), kind);
-            let (from, start_dir) = match kind {
-                ExportKind::Rc5
-                | ExportKind::Rc500
-                | ExportKind::Tascam
-                | ExportKind::TascamLoop => {
-                    export_rules::start_dir(remembered.as_deref(), home.as_deref())
-                }
-                _ => {
-                    let recorded = match kind {
-                        ExportKind::Mp3 => rec.exports.mp3.as_ref(),
-                        _ => rec.exports.ogg.as_ref(),
-                    };
-                    let recorded = recorded.map(|e| Path::new(&e.path));
-                    export_rules::file_start_dir(recorded, remembered.as_deref(), home.as_deref())
-                }
-            };
-            let Some(chosen) = pick(repo, dialog, title, from, start_dir) else {
-                return Ok(None);
-            };
-            chosen
-        }
+    let (chosen, skipped) = if kind.is_tascam() {
+        let Some(drive) = tascam_drive(repo, settings, home.as_deref()) else {
+            return Ok(None);
+        };
+        drive
+    } else if let Some(dir) = quick {
+        (dir, true)
+    } else {
+        let (dialog, title) = match kind {
+            ExportKind::Rc5 => (DialogKind::ExportRc5, RC5_TITLE),
+            ExportKind::Rc500 => (DialogKind::ExportRc500, RC500_TITLE),
+            _ => (
+                DialogKind::ExportAudio,
+                "Choose a folder for the MP3/OGG file",
+            ),
+        };
+        let remembered = remembered_dir(&settings.get(), kind);
+        let (from, start_dir) = match kind {
+            ExportKind::Rc5 | ExportKind::Rc500 => {
+                export_rules::start_dir(remembered.as_deref(), home.as_deref())
+            }
+            _ => {
+                let recorded = match kind {
+                    ExportKind::Mp3 => rec.exports.mp3.as_ref(),
+                    _ => rec.exports.ogg.as_ref(),
+                };
+                let recorded = recorded.map(|e| Path::new(&e.path));
+                export_rules::file_start_dir(recorded, remembered.as_deref(), home.as_deref())
+            }
+        };
+        let Some(chosen) = pick(repo, dialog, title, from, start_dir) else {
+            return Ok(None);
+        };
+        (chosen, false)
     };
 
     let root = repo.current_root();
@@ -363,8 +399,7 @@ pub fn do_prepare_export(
     Ok(Some(plan))
 }
 
-/// Takes the current loop, finds the Tascam drive (the remembered folder while it passes the check,
-/// else the dialog) and plans its export. `take` runs before any dialog, so no lock of the player is
+/// Takes the current loop, finds the Tascam drive (`tascam_drive`) and plans its export. `take` runs before any dialog, so no lock of the player is
 /// held while one is open. `Ok(None)` = the dialog was cancelled. A folder picked in the dialog is
 /// remembered once it passed the checks.
 pub fn do_prepare_loop_export(
@@ -385,33 +420,8 @@ pub fn do_prepare_loop_export(
     };
     export.require(kind)?;
     let (rec, track_dir) = load(repo, id)?;
-    let remembered = remembered_dir(&settings.get(), kind);
-    let quick = remembered
-        .clone()
-        .filter(|d| check_tascam_base(d, &repo.current_root()).is_ok());
-    let skipped = quick.is_some();
-    let chosen = match quick {
-        Some(dir) => {
-            eprintln!(
-                "calliope: dialog skipped kind={} dir={}",
-                DialogKind::ExportTascam.as_str(),
-                dir.display()
-            );
-            dir
-        }
-        None => {
-            let (from, start_dir) = export_rules::start_dir(remembered.as_deref(), home.as_deref());
-            let Some(chosen) = pick(
-                repo,
-                DialogKind::ExportTascam,
-                TASCAM_TITLE,
-                from,
-                start_dir,
-            ) else {
-                return Ok(None);
-            };
-            chosen
-        }
+    let Some((chosen, skipped)) = tascam_drive(repo, settings, home.as_deref()) else {
+        return Ok(None);
     };
     let plan = export.plan_loop(LoopPlanInput {
         track: &rec,
@@ -551,8 +561,16 @@ pub fn record_finished(lock: &dyn RepoLock, root: &Path, f: &Finished, at: &str)
         };
         let mut errors: Vec<String> = Vec::new();
         let entry = match (f.kind, f.memory, f.path.to_str()) {
-            // Nothing is recorded for a loop on the Tascam; a whole track is not recorded yet.
-            (ExportKind::Tascam | ExportKind::TascamLoop, ..) => None,
+            // Nothing is recorded for a loop on the Tascam.
+            (ExportKind::TascamLoop, ..) => None,
+            // Relative to the drive: where it is mounted says nothing about it. Only the mount
+            // point could be something else than UTF-8.
+            (ExportKind::Tascam, ..) => f
+                .path
+                .strip_prefix(&f.base)
+                .ok()
+                .and_then(Path::to_str)
+                .map(|p| ExportEntry::Tascam { path: p.into() }),
             (ExportKind::Rc5, Some(memory), _) => Some(ExportEntry::Rc5 { memory }),
             (ExportKind::Rc5, None, _) => None,
             (ExportKind::Rc500, Some(memory), _) => {

@@ -9,3 +9,4 @@ task 4 | Folders and the target path | implementer (sonnet) | done
 task 9 | Frontend state | implementer (sonnet) | done
 task 5 | The whole-track kind in the job | implementer (sonnet) | done
 task 10 | The pane | implementer (sonnet) | done, except its click positions in gui_export_e2e.rs: moved to task 11
+task 6 | Commands, the shared drive and the record | implementer (sonnet) | done
