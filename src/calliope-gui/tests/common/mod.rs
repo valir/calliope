@@ -1119,11 +1119,18 @@ pub fn player_dirs(test: &str) -> Dirs {
 /// device), floats the window at 1280x800 and opens the Player (Alt+5). Works on the same dirs
 /// again after a restart (the capture file is rewritten).
 pub fn start_player(dirs: &Dirs) -> (App, String) {
+    start_player_with(dirs, &[])
+}
+
+/// `start_player` with more environment variables for the app (e.g. `CALLIOPE_E2E_EXPORT_PACE`).
+pub fn start_player_with(dirs: &Dirs, env: &[(&str, &str)]) -> (App, String) {
     if !cfg!(feature = "e2e-hooks") {
         panic!("Player GUI tests need --features e2e-hooks; without it the app would open the real sound device");
     }
     let audio = format!("capture:{}", dirs.capture().display());
-    let mut app = App::start_with(dirs, true, &[("CALLIOPE_E2E_AUDIO", Path::new(&audio))]);
+    let mut vars = vec![("CALLIOPE_E2E_AUDIO", Path::new(&audio))];
+    vars.extend(env.iter().map(|(k, v)| (*k, Path::new(*v))));
+    let mut app = App::start_with(dirs, true, &vars);
     app.wait_ready();
     app.wait_line(|l| l.contains("library root="), Duration::from_secs(20));
     let wid = app.wid();

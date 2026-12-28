@@ -41,6 +41,7 @@ const TRAIN_OPEN: (i32, i32) = (689, 530);
 const TRAIN_OPEN_1024: (i32, i32) = (689, 159); // 1024x640, tree shown, the Player pane scrolled to its end
                                                 // Loops group: the label, `+`, `>` and `<` (row 1), Play, Loop On and Count-In (row 2).
 const LOOP_ADD: (i32, i32) = (504, 467);
+const LOOP_NEXT: (i32, i32) = (697, 467);
 const MARK_START: (i32, i32) = (770, 467);
 const MARK_END: (i32, i32) = (1219, 467);
 const LOOP_PLAY: (i32, i32) = (384, 530);
@@ -915,7 +916,7 @@ fn train_pos(w: u32, h: u32, collapsed: bool) -> Option<(i32, i32)> {
     match (w, h, collapsed) {
         (1280, 800, true) => Some(TRAIN_OPEN),
         (1280, 800, false) => Some((985, 454)),
-        (1024, 640, true) => Some((688, 326)),
+        (1024, 640, true) => Some((689, 294)),
         (1024, 640, false) => Some(TRAIN_OPEN_1024),
         _ => None,
     }
@@ -2544,5 +2545,193 @@ fn player_transport() {
         report.join("\n") + "\n",
     )
     .unwrap();
+    finish(&app);
+}
+
+/// The frames in the data chunk of a 32-bit float stereo WAV.
+fn wav_frames(path: &std::path::Path) -> usize {
+    let b = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut at = 12;
+    while at + 8 <= b.len() {
+        let len = u32::from_le_bytes(b[at + 4..at + 8].try_into().unwrap()) as usize;
+        if &b[at..at + 4] == b"data" {
+            return len / 8;
+        }
+        at += 8 + len + len % 2;
+    }
+    panic!("no data chunk in {}", path.display());
+}
+
+/// Resizes the window and returns the `player layout` line logged for the new size.
+fn relayout(app: &mut App, wid: &str, w: u32, h: u32) -> String {
+    size(wid, w, h + 20); // not smaller: 1024x640 is the smallest window
+    app.skip_seen();
+    size(wid, w, h);
+    app.wait_contains("player layout overflow=")
+}
+
+/// The point `name=x,y` of a `player layout` line.
+fn point(l: &str, name: &str) -> (i32, i32) {
+    let v = field(l, name);
+    let (x, y) = v.split_once(',').unwrap_or_else(|| panic!("{name} in {l}"));
+    (x.parse().unwrap(), y.parse().unwrap())
+}
+
+/// "To Tascam": the current loop goes to `MUSIC/practice` of a drive that is picked once; the
+/// overwrite question, the remembered drive and Cancel. The drives are temporary folders and the
+/// folder dialog is the scripted one. Screenshots: `target/gui-shots/player-tascam-*.png`.
+#[test]
+#[ignore]
+fn loop_export_tascam() {
+    if !ready() {
+        return;
+    }
+    let dirs = player_dirs("player_tascam");
+    let drive = dirs.base().join("T");
+    let fresh = dirs.base().join("T2");
+    for d in [&drive, &fresh] {
+        std::fs::create_dir_all(d.join("MUSIC")).unwrap();
+    }
+    let answers = dirs.base().join("answers");
+    std::fs::write(&answers, format!("export-tascam {}\n", drive.display())).unwrap();
+    let answers = answers.display().to_string();
+    let env = [("CALLIOPE_E2E_DIALOG_ANSWERS", answers.as_str())];
+    let practice = drive.join("MUSIC/practice");
+    let loop1 = practice.join("With Tempo - The Example Band - loop 1.wav");
+    let loop2 = practice.join("With Tempo - The Example Band - loop 2.wav");
+
+    // 1. Loop 1 while playing: one dialog, the loop's 4 s, and the playback goes on.
+    let (mut app, wid) = start_player_with(&dirs, &env);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "with tempo", PL_TEMPO);
+    ms(400);
+    let l = last_layout(&app);
+    let tascam = point(&l, "tascam");
+    assert_eq!(tascam.1, LOOP_PLAY.1, "not on the playback row: {l}");
+    at(&app, &wid, PLAY);
+    app.wait_contains("player play");
+    app.skip_seen();
+    at(&app, &wid, tascam);
+    let done = app.wait_contains("calliope: export done");
+    assert!(done.contains(&loop1.display().to_string()), "{done}");
+    assert_eq!(wav_frames(&loop1), 176_400);
+    // The transport only logs changes: it said playing and has not said anything else since.
+    let lines = app.all_lines();
+    let last = lines
+        .iter()
+        .rfind(|l| l.contains("player transport"))
+        .unwrap();
+    assert!(last.contains("playing=true"), "{last}");
+    assert_eq!(app.count("dialog start kind=export-tascam"), 1);
+    at(&app, &wid, PLAY);
+    app.wait_contains("player pause");
+
+    // 2. Loop 2 counts in (4 beats at 90 BPM): no dialog.
+    at(&app, &wid, LOOP_NEXT);
+    wait_json(&dirs, PL_TEMPO, |v| v["current_loop"] == "loop-2");
+    app.skip_seen();
+    at(&app, &wid, tascam);
+    app.wait_contains("dialog skipped kind=export-tascam");
+    app.wait_contains("calliope: export done");
+    assert_eq!(wav_frames(&loop2), 117_600 + 117_600);
+    assert_eq!(app.count("dialog start kind=export-tascam"), 1);
+
+    // 4. Layout with the result shown (before 3: pressing the button again clears it).
+    ms(300);
+    let l = relayout(&mut app, &wid, 1280, 800);
+    println!("LAYOUT 1280x800 tree folded, result shown: {l}");
+    assert_full_width(&l);
+    assert_eq!(field(&l, "hscroll"), "0", "{l}");
+    assert_eq!(point(&l, "tascam"), tascam, "{l}");
+    shot("player-tascam-1280");
+    for (tree, name) in [
+        ("folded", "player-tascam-1024-folded"),
+        ("shown", "player-tascam-1024"),
+    ] {
+        if tree == "shown" {
+            app.key(&wid, "ctrl+l");
+            app.wait_contains("player tree collapsed=false");
+        }
+        let l = relayout(&mut app, &wid, 1024, 640);
+        println!("LAYOUT 1024x640 tree {tree}, result shown: {l}");
+        assert_eq!(field(&l, "hscroll"), "0", "{l}");
+        app.wheel(&wid, 800, 400, false, 40);
+        ms(400);
+        shot(name);
+        app.wheel(&wid, 800, 400, true, 40);
+        ms(300);
+    }
+    size(&wid, 1280, 800);
+    app.key(&wid, "ctrl+l");
+    app.wait_contains("player tree collapsed=true");
+    settle();
+
+    // 3. The same loop again: the question; Escape leaves the file as it was.
+    let before = std::fs::read(&loop2).unwrap();
+    app.skip_seen();
+    at(&app, &wid, tascam);
+    app.wait_contains("export prepare target=tascam result=plan exists=true");
+    ms(500);
+    shot("player-tascam-question");
+    app.key(&wid, "Escape");
+    app.wait_contains("export confirm answer=no");
+    ms(500);
+    assert!(before == std::fs::read(&loop2).unwrap(), "the file changed");
+    assert_eq!(app.count("export start job="), 2);
+    finish(&app);
+    app.close_gracefully(&wid);
+    app.wait_exit(secs(5));
+
+    // 5. After a restart the drive is used without a dialog; without its MUSIC folder it is asked
+    //    for again, and with no answer left nothing is written.
+    let (mut app, wid) = start_player_with(&dirs, &env);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "with tempo", PL_TEMPO);
+    app.skip_seen();
+    at(&app, &wid, tascam);
+    app.wait_contains("dialog skipped kind=export-tascam");
+    app.wait_contains("export prepare target=tascam result=plan exists=true");
+    ms(500);
+    app.key(&wid, "Tab Return");
+    app.wait_contains("export confirm answer=yes");
+    app.wait_contains("calliope: export done");
+    assert_eq!(app.count("dialog start kind=export-tascam"), 0);
+    std::fs::rename(drive.join("MUSIC"), drive.join("MUSIC-away")).unwrap();
+    let before = snapshot(&drive);
+    ms(500);
+    app.skip_seen();
+    at(&app, &wid, tascam);
+    app.wait_contains("dialog start kind=export-tascam");
+    app.wait_contains("export prepare target=tascam result=cancelled");
+    ms(500);
+    assert!(before == snapshot(&drive), "the drive changed");
+    assert!(!drive.join("MUSIC").exists());
+    assert_eq!(app.count("export start job="), 1);
+    finish(&app);
+    app.close_gracefully(&wid);
+    app.wait_exit(secs(5));
+
+    // 6. Cancel in the middle of a slowed export to a fresh drive leaves its MUSIC empty.
+    std::fs::write(
+        dirs.base().join("answers"),
+        format!("export-tascam {}\n", fresh.display()),
+    )
+    .unwrap();
+    let paced = [env[0], ("CALLIOPE_E2E_EXPORT_PACE", "1")];
+    let (mut app, wid) = start_player_with(&dirs, &paced);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "with tempo", PL_TEMPO);
+    app.skip_seen();
+    at(&app, &wid, tascam);
+    app.wait_contains("export start job=");
+    ms(1000);
+    at(&app, &wid, tascam); // it reads "Cancel" now
+    app.wait_contains("calliope: export cancelled");
+    assert_eq!(app.count("calliope: export done"), 0);
+    let left: Vec<_> = std::fs::read_dir(fresh.join("MUSIC"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
     finish(&app);
 }
