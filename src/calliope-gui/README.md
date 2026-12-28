@@ -134,9 +134,9 @@ Ctrl+L folds it to a narrow rail).
 * The waveform shows the whole source, the playhead and the loops (the current loop in amber, a loop
   without an end as a start mark only). Tempo sections (from Autodetect BPM in the Editor or a typed
   tempo) show as bars labelled with their BPM; the Player edits them (see Sections below).
-* Under the waveform: the Sections pane (with the BPM field in its title row) and the Loops pane side by side (Loops
-  goes below Sections in a narrow window), and Playback at the bottom. BPM: type a tempo (20 to 300; 0 clears
-  it) to place it at the playback position. The bar fields of the loops need a BPM; without one they show times.
+* Under the waveform: the Sections pane (with the BPM field in its title row), the Loops pane and Playback,
+  stacked at full width (in a wide window Sections and Loops sit side by side). BPM: type a tempo (20 to 300; 0
+  clears it) to place it at the playback position. The bar fields of the loops need a BPM; without one they show times.
 * Sections: the tempo can change along the song. Click a section in the waveform to select it (else the
   one at the playhead is used) and drag a change's bar to move it, or use the keys (see Keyboard). Click
   a label to type that section's BPM. The Sections group has Add (a new change at the playhead, you type its
@@ -153,16 +153,17 @@ Ctrl+L folds it to a narrow rail).
   first beat / its last frame, just before the next section; playing continues without a pause). There is no global
   metronome switch: a section clicks only when its Click is on.
 * First beat: the first section starts where the music starts. The first time a track is opened with its
-  first beat still at 0:00, the Player looks for the start by itself (the "Find start" button in the Start row
+  first beat still at 0:00, the Player looks for the start by itself (the "Find start" button in the Sections pane
   does it again on demand: the line under the Sections shows "Finding the start..." and then
   "First beat at 0:01.200"). Drag the first bar or use the keys on it (Left / Right move it 1/64 beat, with Shift
   1 beat) to fine-tune it, from 0:00 up to one beat before the next section; the keys show the same readout as a drag for a
-  moment. The "Start" field under the section toggles takes the offset of the section under the playhead in 1/64 beats
-  (from the found start; for later sections from the detected position or the previous section's start), clamped like
+  moment. The "Start" field in the title row of the Sections pane takes the offset of the section under the playhead
+  in 1/64 beats (from the found start; for later sections from the detected position or the previous section's
+  start), clamped like
   a drag; "Find start" works in the first section. The audio before the first beat is
   dimmed in the waveform, is not played and is not exported (the Export pane says how much is left out). Tracks
   saved before this feature are unchanged until their start is found or the first bar is moved.
-* Detect BPM (on the Start row, after "Find start"): sends up to 3 bars from the playhead to the end of the section
+* Detect BPM (in the Sections pane, after "Find start"): sends up to 3 bars from the playhead to the end of the section
   the pane shows (the one under the playhead, or the one selected on the waveform, from its start), from the source
   selected in the dropdown, to the edge-AI server and sets the section's BPM to the result (playback goes on; the
   button reads "Cancel" while it runs and Cancel stops it; an edit of the section meanwhile drops the result). Less
@@ -173,6 +174,13 @@ Ctrl+L folds it to a narrow rail).
 * Loops: "+" starts a loop at the position and ends it where the next tempo section starts (or at the end of
   the track), ">" and "<" set the start and end at the position, Prev/Next select, "-" removes. The loop Play
   button plays the current loop; Loop On repeats it, Count-In counts in before every pass.
+* "To Tascam" (Loops pane) writes the current loop to a Tascam player mounted as a USB drive, as
+  `MUSIC/practice/<Title> - <Band> - loop <n>.wav` (32-bit float stereo WAV, 44.1 kHz), always at the original
+  speed. With the loop's Count-In on, the count-in comes first; with it off the file is exactly the loop.
+  The first time, choose the drive (the folder that holds `MUSIC`); after that it is used without asking while it
+  is mounted, and the folder button next to it picks another one. The number is the one in the Loops box: it can
+  change when loops are added or removed, and an existing file is only replaced after a question. Eject the
+  Tascam before you unplug it.
 * Speed (Playback pane): "-" and "+" change the speed in 5 % steps from 25 % to 200 % (keys "[" and "]"), the
   box takes a whole number, Reset returns to 100 %. The pitch stays the same, positions and loops stay in song
   time, and the metronome follows. With a tempo the pane shows the BPM being played. Speed training ("Train..."
@@ -294,7 +302,7 @@ external tools: [`docs/licences.md`](../../docs/licences.md).
 
 ## Settings files
 
-* `~/.config/app.calliope.gui/settings.json` (theme, repository folder, edge-AI address, keep-original, last import folder, last RC-5 drive and export folder, last RC-5 memory)
+* `~/.config/app.calliope.gui/settings.json` (theme, repository folder, edge-AI address, keep-original, last import folder, last RC-5 drive and export folder, last RC-5 memory, RC-500 drive and memory, Tascam drive)
 * `~/.config/app.calliope.gui/.window-state.json`
 * `~/.local/share/calliope/`: default track repository (see above)
 

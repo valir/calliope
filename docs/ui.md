@@ -196,19 +196,23 @@
   small field over the label (for Add: at the playhead), prefilled and selected. Enter commits (20 to
   300; otherwise "Enter a BPM between 20 and 300" shows in the group's message line and the field stays),
   Escape or clicking away cancels, so nothing is added by accident.
-- The Player's control bar (gui-player-tempo-sections, phase 3) has two rows. Row 1 holds Sections and Loops side by
-  side, row 2 is Playback at the full width (To start, Rew, Play/Pause, FF, the time box and the position slider), at the
-  bottom where Play is easy to find. There is no master metronome and no global Count In; the
+- The Player's control bar (gui-player-tempo-sections, phase 3; rearranged by gui-loop-export-tascam) has three
+  full-width groups, one below the other: Sections, Loops, and Playback (To start, Rew, Play/Pause, FF, the time box and
+  the position slider) at the bottom where Play is easy to find. In a wide window Sections and Loops sit side by side
+  above Playback (see the gui-loop-export-tascam bullet). There is no master metronome and no global Count In; the
   disabled -/+/Reset BPM placeholders are hidden until that feature exists. The Player has a section Detect BPM
-  on the Start row (the whole-track detection stays in the Editor).
-- Sections group (4 rows). Title row: "Sections", the BPM input with its V box (the section's BPM; the
-  target section is the one selected on the waveform, else the one at the playhead) and the name box (10 rem
-  wide, "Name this section"). Button row: eight 2.75 rem buttons, Add (+), Remove (-), x2, /2, Prev, "|<" (jump to the
-  section start), ">|" (jump to its end: the last frame before the next section) and Next; each disabled one has a title that says why.
-  Third row: Click
-  ("Metronome in this section"), Count In ("Count-in into this section") and the status ("Section 2 of 3 · 93 BPM", or
-  "No tempo"). Fourth row: "Start" [offset field] "/64" (`text-sm`, muted, tooltip "1/64 beat") the offset's time (`text-sm`), then the "Find start" button and the "Detect BPM" button (`w-[5.75rem]`, `text-sm`; it reads "Cancel" while a detection runs). The message line is an ordinary `min-h-5` span below (single line, `w-0 min-w-full truncate` so that a long text never widens the group, with the full text as tooltip; the priority is "Finding the start...", then the detecting text, then the error, then the note);
-  the BPM note can change the height of the BPM group.
+  with the Start controls (the whole-track detection stays in the Editor).
+- Sections group (two rows and the message line). Title row: "Sections", the BPM input with its V box (the section's
+  BPM; the target section is the one selected on the waveform, else the one at the playhead), the name box (6 to 10 rem
+  wide, "Name this section"), then the Start controls: "Start" [offset field] "/64" (`text-sm`, muted, tooltip "1/64
+  beat"), the offset's time (`text-sm`), the "Find start" button and the "Detect BPM" button (`w-[5.75rem]`, `text-sm`;
+  it reads "Cancel" while a detection runs). Second row: eight 2.75 rem buttons, Add (+), Remove (-), x2, /2, Prev, "|<"
+  (jump to the section start), ">|" (jump to its end: the last frame before the next section) and Next (each disabled
+  one has a title that says why), then Click ("Metronome in this section"), Count In ("Count-in into this section") and
+  the status ("Section 2 of 3 · 93 BPM", or "No tempo"). The message line is an ordinary `min-h-5` span below (single
+  line, `w-0 min-w-full truncate` so that a long text never widens the group, with the full text as tooltip; the priority
+  is "Finding the start...", then the detecting text, then the error, then the note). An invalid BPM's note takes the
+  message's place (destructive colour), so the title row keeps its height.
 - Section toggles: Click and Count In are filled amber when on. A new section starts with Click off (the first BPM, Autodetect, the BPM box, Add) and Count In off;
   sections saved before keep their setting. Count In is enabled for every section, the first included (a count-in before the
   first section is the six count-in ticks at its tempo before the song starts); both are disabled when there is no BPM ("Type a
@@ -219,11 +223,11 @@
   beat 4, half a beat after the last tick (the same for a loop starting between beats); elsewhere Play starts at once. A loop's Play counts in only
   with the loop's own Count-In. Older files are migrated: a track whose old Metronome was Off is silent (all section
   Click and Count In off), one whose old Count In was on gets Count In on its first section.
-- Loops group (3 short lines, about 430 px): the "Loops" title, Prev, `+`, the loop box, `-`, Next (4 px gaps so
-  the line fits); `>`, bar1, the progress slider, bar2, `<`; then Play/Stop, Loop On and Count-In. `+` at the playhead makes a complete loop
-  at once: it ends at the next section change, or at the track end in the last section (or when nothing follows),
-  so Play works straight away; `<` at or before the loop start is refused with a message. The third line also holds
-  the training button (below); during a speed-training run the status line of the pane shows "Training 70 % · 2/4"
+- Loops group (two rows). Row 1: the "Loops" title, Prev, `+`, the loop box, `-`, Next (4 px gaps), then `>`, bar1,
+  the progress slider, bar2, `<`. Row 2: Play/Stop, Loop On, Count-In, the training button (below), "To Tascam" and its
+  folder button, then a status of up to two lines. `+` at the playhead makes a complete loop at once: it ends at the next
+  section change, or at the track end in the last section (or when nothing follows), so Play works straight away; `<` at
+  or before the loop start is refused with a message. During a speed-training run the status shows "Training 70 % · 2/4"
   (speed and repeat of the pass, "· 3" without a total at the end speed).
 - Speed group (gui-player-speed), the Playback pane's second line: the label "Speed", `-` ("Slower") and `+`
   ("Faster") buttons (3.5 rem wide, 5 % steps through 25, 30 ... 200), the percent box ("Speed in percent",
@@ -235,7 +239,7 @@
   with a title that says why while a speed-training run is active (stop the loop first); `[` and `]` are refused then too. The pitch stays the same.
   Narrow panes (1024x640 with the tree shown, 412 px) wrap the group onto a second line inside the pane rather than
   clip it.
-- Training button and popover (gui-player-speed): the third Loops line ends with a button whose visible label is
+- Training button and popover (gui-player-speed): in the second Loops row, after Count-In, a button whose visible label is
   "Train..." (the plan's "Training..." wrapped at the button's width; its accessible name is "Speed training
   settings"). It is disabled until the current loop is complete (title: "Set the loop end first") and filled amber
   while the loop's Training is on. It opens a non-modal popover (role "dialog", "Speed training": the Training on
@@ -254,24 +258,28 @@
   the section's first beat or to its last frame (still inside the section, so pressing End again
   stays); while playing, playback continues without a gap.
 - Layout, measured by the `player layout` log (overflow = scrollHeight - clientHeight of the pane): at 1280x800 with
-  the tree folded the pane is 965 px wide, Sections (496 px) and Loops (424 px) share row 1, Playback is the bottom
-  row (two lines since the Speed group), and nothing scrolls (overflow 0; target at most 14 px; log
-  `overflow=0 width=965 loops_beside=1 sections_w=496 loops_w=424 hscroll=0 playback_w=929`; `hscroll` is the pane's
-  `scrollWidth - clientWidth` and `playback_w` the Playback pane's width; at 1024x640 both tree states have hscroll 0 and playback_w <= width). Measured positions there (window coordinates):
-  Sections/Loops top edge y 307, Loops lines y 350 / 418 / 485 (Play/Stop x 889, Loop On 981, Count-In 1090,
-  Train... 1194; with the Start row of Sections, task gui-first-beat-tuning; Sections rows y 341 / 394 / 458 / 511, buttons
-  `+ - x2 /2 Prev |< >| Next` at x 373 / 432 / 490 / 548 / 607 / 666 / 724 / 782, Start field x 432, Find start x 643, Detect BPM x 746),
+  the tree folded the pane is 965 px wide, Sections, Loops and Playback (two lines since the Speed group) are each 929 px
+  wide, one below the other, and nothing scrolls (overflow 0; log `overflow=0 width=965 loops_beside=0 sections_w=929
+  loops_w=929 hscroll=0 playback_w=929 tascam=797,530 tascam_folder=887,530`; `hscroll` is the pane's `scrollWidth -
+  clientWidth`, `playback_w` the Playback pane's width, `tascam` / `tascam_folder` the centres of the two export
+  buttons). Measured positions there (window coordinates):
+  Sections title row y 287 (BPM x 534, name box 708, Start field 881, Find start 1092, Detect BPM 1195), Sections button
+  row y 341 (`+ - x2 /2 Prev |< >| Next` at x 373 / 429 / 485 / 542 / 598 / 654 / 710 / 767, Click 836, Count In 933),
+  Loops rows y 467 (`+` x 504, `>` 770, `<` 1219) and 530 (Play/Stop x 384, Loop On 476, Count-In 585, Train... 689,
+  To Tascam 797, folder 887),
   To start/Rew/Play/FF row y 629 (To start x 398, Rew 489, Play 585, FF 672), time box x 777 (y 628), position slider x 860 to 1247,
   Speed row y 695 (`-` x 451, box 528, `+` 633, Reset 713, readout from 763).
-  With the tree shown (668 px wide) Loops wraps below Sections and the pane scrolls by about 234 px; at 1024x640 it
-  scrolls by about 349 px (tree folded) and 879 px (tree shown, 412 px wide, where the Sections row is clipped on
-  the right: the name box and the last button are cut). The groups never overflow sideways except in that last case.
-  The training popover at 1280x800 tree folded is at x 782-1142, y 86-515; at 1024x640 (tree folded or shown, the pane
-  scrolled to its end) at x 283-636, y 15-434: inside the window in all four size/tree cases.
+  With the tree shown (pane 668 px, groups 632 px) the pane scrolls by 234 px; at 1024x640 it scrolls by about 331 px
+  (tree folded, groups 673 px) and 891 px (tree shown, groups 376 px), where the rows wrap. `hscroll` is 0 in all four
+  cases. The training popover at 1280x800 tree folded is at about x 280-637, y 136-560; at 1024x640 (the pane scrolled to
+  its end) at about x 284-636, y 15-433: inside the window.
 - (gui-play-backing-track, task 17) Player layout. Left the shared track tree (20 rem, Ctrl+L folds it to
   a rail), right the pane: source row ("Play:" dropdown 15 rem wide, then the title), the dashed
   tablature placeholder (it gives way first), the waveform (5 rem), then the control bar described above.
-  Nothing moves when state changes (every message has a reserved line).
+  Nothing moves when state changes: the pane's messages (loading, errors, `player.json` notes, the export result)
+  take the placeholder text's place inside the box, and the groups have their own status and message lines.
+  The box is about 57 px high at 1280x800; hiding the panels to give it room is planned
+  (`specs/gui-player-hide-panels.md`).
 - Toggle buttons that are on (section Click and Count In, Loop On, loop Count-In) are filled amber
   with dark text in both themes. The `bg-amber-500!` form is needed because the outline button variant
   sets its own dark-theme fill. Waveform marks use `--primary` (amber); the current loop is solid, the
@@ -280,8 +288,8 @@
   control or the select has the focus, so Space still presses a focused button. The waveform is the
   exception: focused, it keeps Space, b, e, l and Shift+L, and uses the section keys above (Left and
   Right move the selected change there, not the loop).
-- Known limits: at 1024x640 the controls need scrolling (about 1.5 screens high with the tree
-  shown, and the Sections row is clipped there), and the unfilled part of the position slider is faint in the light theme (the slider is
+- Known limits: at 1024x640 the controls need scrolling (the pane scrolls by 891 px with the tree
+  shown), and the unfilled part of the position slider is faint in the light theme (the slider is
   shared with the Editor).
 - (gui-export) Export view. Left the shared track tree (read-only, the same selection as the other views),
   right the pane: Band, Album and Title as read-only rows, the source line and the count-in line, a
@@ -350,24 +358,22 @@
 - (gui-first-beat) Player waveform: the part before the first beat is dimmed (the background colour at 60 % over
   it). The first bar is drawn like the other bars, also at 0:00, with its BPM label to its right; it is dragged
   and moved by keys like the others, and its readout reads "+N/64 beat (time) from the found start". The "Find
-  start" button sits at the end of the Sections group's fourth row (the Start row, a smaller text, so that Sections and
-  Loops stay side by side at 1280x800) and is disabled outside the first section ("Find start works in the first
-  section"); its message line
+  start" button is with the Start controls on the Sections group's title row (a smaller text) and is disabled outside
+  the first section ("Find start works in the first section"); its message line
   says "Finding the start..." while it runs and then "First beat at 0:01.200" (the time found); errors use the
   destructive text colour.
 - (gui-first-beat-tuning) Keyboard readout: a key on the focused waveform (Left / Right, with Shift) shows the same
   readout as a drag ("+N/64 beat (time) from the found start", top left of the waveform; in the Editor's Mix waveform
-  too) and keeps it 1.5 s after the last key; it is gone at once on blur. The "Start" field (Sections, row 4) takes the
+  too) and keeps it 1.5 s after the last key; it is gone at once on blur. The "Start" field (Sections title row) takes the
   offset of the section under the playhead in 1/64 beats, "+10", "-8" or "10": Enter applies it, clamped like a drag (the
   field then shows the value really applied), Escape drops the edit, and leaving the field applies it; text that is not
   a whole number is refused with "Type a whole number of 1/64 beats, like +10 or -8" in the message line (destructive
   colour) and nothing moves. Prev / Next go to the start of the previous / next section and behave like "|<" while
   playing (playback goes on, no count-in); Prev is disabled in the first section ("This is the first section") and Next
   in the last ("This is the last section").
-- (gui-section-bpm-detect) The "Detect BPM" button ends the Start row, after Find start; the row fits at 1280x800 with
-  the unit as "/64" and the time in `text-sm` (measured `overflow=0 width=965 loops_beside=1 sections_w=496
-  loops_w=424`, no fallback needed; the row's other positions did not move, Find start is at x 643 and Detect BPM at
-  x 746, y 511). It acts on the section the pane shows (the one under the playhead, or the one selected on the
+- (gui-section-bpm-detect) The "Detect BPM" button ends the Start controls, after Find start, with the unit as "/64"
+  and the time in `text-sm` (at 1280x800 tree folded: title row y 287, Find start x 1092, Detect BPM x 1195). It acts on
+  the section the pane shows (the one under the playhead, or the one selected on the
   waveform, from its start) and is never disabled because the playhead is elsewhere. Disabled titles, first that
   applies: "Type a BPM first", "This track's Player settings are read-only", "Finding the start...". While it runs the
   same button reads "Cancel" (title "Detecting the BPM...", enabled; the Detect action is unavailable meanwhile) and
@@ -388,3 +394,25 @@
   changed" and "Too quiet or too short to normalize; imported as is". The batch list line of
   a saved file is "<name>: saved as <title>; <loudness text>" (followed by the dropped-stems note, if any). At
   1024x640 the edit pane scrolls, as before; the Loudness row sits above Extract and is reached by scrolling.
+- (gui-loop-export-tascam) Export a loop to the Tascam.
+  - **Groups:** Sections and Loops are each the full width, one above the other, two rows each (above). "To Tascam"
+    (outline, 6.5 rem wide, so nothing moves when it reads "Cancel") is in the second Loops row after Train..., followed
+    by a folder button (2.75 rem, `folder` icon, label and title "Choose another Tascam folder", disabled while an export
+    runs). Both rows of buttons keep their sizes.
+  - **Button states:** disabled titles, first that applies: "Open a track first", "Set the loop end first", "An export is
+    running". While a Tascam export runs it reads "Cancel"; the second click of a double click does not cancel.
+  - **Status beside the button** (up to two lines): the loop error, else "Exporting... 42 %", else the Training progress,
+    else "Export done", "Export failed" (destructive colour) or "Export cancelled".
+  - **Full text** in the tablature box (`role="status"`, or `alert` and destructive colour for errors; two lines alone,
+    one line beside another message, full text as tooltip): "Written to <path>. Eject the Tascam before you unplug it.",
+    "Export failed: <message>", "Export cancelled; nothing was written.", "Tascam folder: <path>", "Folder not changed:
+    <message>". Selecting another track clears it.
+  - **Folder and question:** the first export opens "Choose the Tascam drive (the folder that holds MUSIC)"; afterwards
+    the remembered drive is used without a dialog while it still holds `MUSIC`. An existing file is only replaced after
+    the Yes/No question, which names the path; leaving the view answers No.
+  - **Export view:** a running Tascam export shows its progress and Cancel there and disables its buttons, but its result
+    is told in the Player only.
+  - **Wide windows:** a container query on the Player's control area (1760 px) puts Sections and Loops side by side, with
+    equal heights: from a window of 2111 CSS px with the tree folded (about 2408 with it shown, computed). At 2560x1600
+    tree folded: Sections 1145, Loops 1055, Playback 2209 px, `loops_beside=1`, To Tascam at (1951, 1388), the folder
+    button at (2041, 1388). Display scaling counts: 2560x1600 at 200 % is 1280x800 CSS px, so the groups are stacked.

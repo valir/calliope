@@ -10,3 +10,4 @@ task 7 | Headless acceptance tests | implementer (sonnet) | done
 task 8 | Frontend state | implementer (sonnet) | done
 task 9 | Sections and Loops at full width, two rows each | implementer (sonnet) | done (side by side from a window of 2111 CSS px, tree folded)
 task 10 | The button and the texts | implementer (sonnet) | done (orchestrator updated the button list in acceptance_player.test.ts)
+task 12 | Documentation | implementer (sonnet) | done
