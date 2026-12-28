@@ -4,9 +4,11 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import type { Channel } from '@tauri-apps/api/core';
 import PlayerPane from './PlayerPane.svelte';
 import { pl, resetPlayer, selectSection, syncSelection } from '$lib/player-state.svelte';
+import { applyEvent, ex, resetExport } from '$lib/export-state.svelte';
+import { resetLoopExport, tx } from '$lib/loop-export.svelte';
 import { resetLibrary } from '$lib/library-state.svelte';
 import { PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
-import type { PlayerEvent, PlayerLoop, PlayerSnapshot, PlayerTransport } from '$lib/ipc';
+import type { ExportPlan, ExportSnapshot, PlayerEvent, PlayerLoop, PlayerSnapshot, PlayerTransport } from '$lib/ipc';
 
 const [practice] = PLAYER_FIXTURE_TRACKS;
 const idle: PlayerTransport = {
@@ -404,6 +406,181 @@ describe('loops', () => {
     expect(screen.getByTestId('loop-status').textContent).toBe('The end must be after the start');
     await fireEvent.click(btn('Loop playback', 'Stop'));
     expect(of('player_loop')[0]).toMatchObject({ action: { kind: 'stop' } });
+  });
+
+  describe('To Tascam', () => {
+    const PATH = '/t/MUSIC/practice/T - B - loop 1.wav';
+    const tascam = () => screen.getByTestId('loop-tascam') as HTMLButtonElement;
+    const folder = () => btn('Loop playback', 'Choose another Tascam folder');
+    const status = () => screen.getByTestId('loop-status');
+    const line = () => screen.queryByTestId('loop-export-line');
+    const job = (o: Partial<ExportSnapshot> = {}): ExportSnapshot => ({
+      job: 'j1', id: practice.id, title: 'T', target: 'tascam', path: PATH, phase: 'writing',
+      progress: 0, message: null, clipped: 0, info_error: null, ...o,
+    });
+    let plan: ExportPlan;
+    let refusal: string | null;
+    let picked: string | null;
+
+    beforeEach(() => {
+      plan = { token: 'tok', path: PATH, exists: false, base: '/t' };
+      refusal = null;
+      picked = null;
+      resetExport();
+      resetLoopExport();
+      mockIPC((cmd, args) => {
+        const a = (args ?? {}) as Record<string, unknown>;
+        calls.push([cmd, a]);
+        if (cmd === 'open_player') { channel = a.events as Channel<PlayerEvent>; return snap; }
+        if (cmd === 'player_loop') return snap;
+        if (cmd.startsWith('player_')) return { ...idle };
+        if (cmd === 'prepare_loop_export') {
+          if (refusal) throw refusal;
+          return plan;
+        }
+        if (cmd === 'start_export') return job();
+        if (cmd === 'choose_tascam_folder') return picked;
+        return null;
+      });
+    });
+
+    it('follows Train... in the Loop playback group and sends prepare_loop_export', async () => {
+      await open(withTempo());
+      const buttons = group('Loop playback').getAllByRole('button');
+      const at = buttons.indexOf(btn('Loop playback', 'Speed training settings'));
+      expect(buttons.slice(at + 1)).toEqual([tascam(), folder()]);
+      expect(tascam().textContent).toBe('To Tascam');
+      expect(tascam().title).toBe('');
+      await fireEvent.click(tascam());
+      await waitFor(() => expect(of('start_export')).toHaveLength(1));
+      expect(of('prepare_loop_export')).toEqual([{ id: practice.id }]);
+    });
+
+    it('is disabled without a track, without a loop end and while another export runs', async () => {
+      expect(tascam().disabled).toBe(true);
+      expect(tascam().title).toBe('Open a track first');
+      await open({ ...withTempo(), current_loop: 2 });
+      expect(tascam().disabled).toBe(true);
+      expect(tascam().title).toBe('Set the loop end first');
+      cleanup();
+      render(PlayerPane);
+      pl.snap = { ...pl.snap!, current_loop: null };
+      await flush();
+      expect(tascam().title).toBe('Set the loop end first');
+      pl.snap = { ...pl.snap!, current_loop: 0 };
+      ex.snap = job({ target: 'rc5' });
+      await flush();
+      expect(tascam().textContent).toBe('To Tascam');
+      expect(tascam().disabled).toBe(true);
+      expect(tascam().title).toBe('An export is running');
+      expect(folder().disabled).toBe(true);
+      expect(status().textContent).toBe('');
+      expect(line()).toBeNull();
+    });
+
+    it('reads Cancel while running; the second click of a double click is ignored', async () => {
+      await open(withTempo());
+      await fireEvent.click(tascam(), { detail: 1 });
+      await waitFor(() => expect(tascam().textContent).toBe('Cancel'));
+      expect(folder().disabled).toBe(true);
+      await fireEvent.click(tascam(), { detail: 2 });
+      expect(of('cancel_export')).toHaveLength(0);
+      await fireEvent.click(tascam(), { detail: 1 });
+      expect(of('cancel_export')).toEqual([{ job: 'j1' }]);
+    });
+
+    it('the status shows the loop error, then progress, then Training, then the result', async () => {
+      await open(withTempo());
+      const training = { loop: 0, speed_pct: 70, repeat: 1, of: 2 };
+      const send = (t: Partial<PlayerTransport>) => channel.onmessage({ kind: 'transport', id: practice.id, ...idle, ...t });
+      await fireEvent.click(tascam());
+      await waitFor(() => expect(tascam().textContent).toBe('Cancel'));
+      applyEvent({ phase: 'writing', progress: 0.42 });
+      send({ training });
+      await flush();
+      expect(status().textContent).toBe('Exporting... 42 %');
+      pl.actionError = 'The end must be after the start';
+      await flush();
+      expect(status().textContent).toBe('The end must be after the start');
+      pl.actionError = '';
+      applyEvent({ phase: 'done', path: PATH, clipped: 0, root: '/r', records: [], info_error: null });
+      await flush();
+      expect(status().textContent).toMatch(/^Training /);
+      send({ training: null });
+      await flush();
+      expect(status().textContent).toBe('Export done');
+      expect(status().title).toBe('Export done');
+    });
+
+    it('shows the result, a refusal and the picked folder in the placeholder box', async () => {
+      await open(withTempo());
+      const box = () => within(screen.getByTestId('placeholder'));
+      await fireEvent.click(tascam());
+      await waitFor(() => expect(tascam().textContent).toBe('Cancel'));
+      applyEvent({ phase: 'done', path: PATH, clipped: 0, root: '/r', records: [], info_error: null });
+      await flush();
+      expect(box().getByTestId('loop-export-line')).toBe(line());
+      expect(line()!.textContent).toBe(`Written to ${PATH}. Eject the Tascam before you unplug it.`);
+      expect(line()!.title).toBe(line()!.textContent);
+      expect(line()!.getAttribute('role')).toBe('status');
+      expect(line()!.className).toContain('line-clamp-2');
+      expect(screen.queryByText(/The tablature will be shown here/)).toBeNull();
+
+      refusal = 'No MUSIC folder';
+      await fireEvent.click(tascam());
+      await waitFor(() => expect(line()!.textContent).toBe('Export failed: No MUSIC folder'));
+      expect(line()!.getAttribute('role')).toBe('alert');
+      expect(line()!.className).toContain('text-destructive');
+      expect(status().textContent).toBe('Export failed');
+
+      picked = '/media/T';
+      await fireEvent.click(folder());
+      await waitFor(() => expect(line()!.textContent).toBe('Tascam folder: /media/T'));
+      expect(line()!.getAttribute('role')).toBe('status');
+      expect(status().textContent).toBe('');
+
+      // With another message each takes one line.
+      pl.audioError = 'No audio device';
+      await flush();
+      expect(line()!.className).toContain('line-clamp-1');
+      expect(box().getByText('No audio device').className).toContain('truncate');
+    });
+
+    it('asks before replacing, naming the file; the question is dropped with the group', async () => {
+      plan = { ...plan, exists: true };
+      await open(withTempo());
+      await fireEvent.click(tascam());
+      const dlg = await screen.findByRole('alertdialog');
+      expect(dlg.textContent).toContain(`Replace the existing file ${PATH}? Its old content will be lost.`);
+      await fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+      await waitFor(() => expect(of('start_export')).toEqual([expect.objectContaining({ overwrite: true })]));
+      applyEvent({ phase: 'cancelled' });
+      await flush();
+      await fireEvent.click(tascam());
+      await screen.findByRole('alertdialog');
+      cleanup();
+      expect(tx.confirm).toBeNull();
+      // One left behind by a prepare that was still pending when the view went away.
+      tx.confirm = plan;
+      render(PlayerPane);
+      await flush();
+      expect(tx.confirm).toBeNull();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(of('start_export')).toHaveLength(1);
+    });
+
+    it('a track change clears the result', async () => {
+      await open(withTempo());
+      await fireEvent.click(tascam());
+      await waitFor(() => expect(tascam().textContent).toBe('Cancel'));
+      applyEvent({ phase: 'done', path: PATH, clipped: 0, root: '/r', records: [], info_error: null });
+      await flush();
+      expect(line()).not.toBeNull();
+      pl.trackId = 'another';
+      await flush();
+      expect(line()).toBeNull();
+      expect(status().textContent).toBe('');
+    });
   });
 
   it('the loop slider is not focusable and shows 50 %', async () => {

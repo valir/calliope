@@ -5,6 +5,7 @@
   import {
     pl, selectSource, targetSection, selectSection, editSectionBpm, commitSectionBpm, cancelSectionBpm, startAdd, removeChange, moveChange, seekClick,
   } from '$lib/player-state.svelte';
+  import { loopExportLine } from '$lib/loop-export.svelte';
   import LoopsSection from './LoopsSection.svelte';
   import PlaybackSection from './PlaybackSection.svelte';
   import WaveformView from './WaveformView.svelte';
@@ -15,8 +16,13 @@
   const loops = $derived(pl.snap?.loops ?? []);
   const sources = $derived(pl.snap?.sources ?? []);
   // Messages that take the placeholder text's place; "inactive" (e.g. "Select a track") keeps it.
-  const busy = $derived(pl.status === 'loading' || pl.status === 'error' || !!pl.audioError || !!pl.stateError || !!pl.snap?.note);
+  const exportLine = $derived(loopExportLine());
+  const other = $derived(pl.status === 'loading' || pl.status === 'error' || !!pl.audioError || !!pl.stateError || !!pl.snap?.note);
+  const busy = $derived(other || exportLine !== null);
   const message = $derived(busy || (pl.status === 'inactive' && !!pl.message));
+  // With the export line beside another message, each takes one line.
+  const oneLine = $derived(exportLine !== null && (other || (pl.status === 'inactive' && !!pl.message)));
+  const cut = $derived(oneLine ? 'truncate' : '');
 
   // Logs the pane's overflow, width and whether Loops sits beside Sections once its size has settled.
   let pane = $state<HTMLElement | null>(null);
@@ -27,8 +33,15 @@
     const report = () => {
       const top = (name: string) => el.querySelector(`[role="group"][aria-label="${name}"]`)?.getBoundingClientRect().top;
       const wd = (name: string) => el.querySelector(`[role="group"][aria-label="${name}"]`)?.getBoundingClientRect().width ?? 0;
+      // Button centres in window pixels (the GUI tests take their click points from them).
+      const at = (id: string): string => {
+        const b = el.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+        if (!b) return 'none';
+        const k = window.devicePixelRatio || 1;
+        return `${Math.round((b.left + b.width / 2) * k)},${Math.round((b.top + b.height / 2) * k)}`;
+      };
       const beside = top('Sections') !== undefined && top('Sections') === top('Loops');
-      void frontendLog(`player layout overflow=${el.scrollHeight - el.clientHeight} width=${el.clientWidth} loops_beside=${beside ? 1 : 0} sections_w=${Math.round(wd('Sections'))} loops_w=${Math.round(wd('Loops'))} hscroll=${el.scrollWidth - el.clientWidth} playback_w=${Math.round(wd('Playback'))}`);
+      void frontendLog(`player layout overflow=${el.scrollHeight - el.clientHeight} width=${el.clientWidth} loops_beside=${beside ? 1 : 0} sections_w=${Math.round(wd('Sections'))} loops_w=${Math.round(wd('Loops'))} hscroll=${el.scrollWidth - el.clientWidth} playback_w=${Math.round(wd('Playback'))} tascam=${at('loop-tascam')} tascam_folder=${at('loop-tascam-folder')}`);
     };
     const ro = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -53,20 +66,24 @@
   <!-- The pane's messages take the place of the placeholder text so the layout does not shift. -->
   <div class="flex flex-1 flex-col justify-center overflow-hidden rounded-lg {message ? 'min-h-fit' : 'min-h-9'} border border-dashed border-border px-2 py-1" data-testid="placeholder">
     {#if pl.status === 'loading'}
-      <p class="text-base leading-tight" role="status">Loading... {Math.round(pl.progress * 100)}%</p>
+      <p class="text-base leading-tight {cut}" role="status">Loading... {Math.round(pl.progress * 100)}%</p>
     {:else if pl.status === 'error'}
-      <p class="text-base leading-tight text-destructive" role="alert">{pl.message}</p>
+      <p class="text-base leading-tight text-destructive {cut}" role="alert" title={oneLine ? pl.message : undefined}>{pl.message}</p>
     {:else if pl.status === 'inactive' && pl.message}
-      <p class="text-base leading-tight" role="status">{pl.message}</p>
+      <p class="text-base leading-tight {cut}" role="status" title={oneLine ? pl.message : undefined}>{pl.message}</p>
     {/if}
     {#if pl.audioError}
-      <p class="text-base leading-tight text-destructive" role="alert">{pl.audioError}</p>
+      <p class="text-base leading-tight text-destructive {cut}" role="alert" title={oneLine ? pl.audioError : undefined}>{pl.audioError}</p>
     {/if}
     {#if pl.stateError}
       <p class="truncate text-base text-destructive" role="alert" title={pl.stateError} data-testid="player-state-error">{pl.stateError}</p>
     {/if}
     {#if pl.snap?.note}
       <p class="truncate text-base" role="status" title={pl.snap.note} data-testid="player-note">{pl.snap.note}</p>
+    {/if}
+    {#if exportLine}
+      <p class="text-base leading-tight [overflow-wrap:anywhere] {oneLine ? 'line-clamp-1' : 'line-clamp-2'} {exportLine.error ? 'text-destructive' : ''}"
+        role={exportLine.error ? 'alert' : 'status'} title={exportLine.text} data-testid="loop-export-line">{exportLine.text}</p>
     {/if}
     {#if !busy}
       <p class="truncate text-lg">The tablature will be shown here (gui-tablatures).</p>

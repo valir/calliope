@@ -141,6 +141,31 @@ describe('loop export', () => {
     expect(ex.preparing).toBe(false);
   });
 
+  it('drops an answer that arrives after the track has changed', async () => {
+    let release: (v: unknown) => void = () => {};
+    let refuse: (v: unknown) => void = () => {};
+    handlers.prepare_loop_export = () => new Promise((ok, no) => { release = ok; refuse = no; });
+    for (const answer of [() => release(plan), () => release({ ...plan!, exists: true }), () => refuse('No MUSIC folder')]) {
+      pl.trackId = 't1';
+      const exporting = exportLoop();
+      await flush();
+      pl.trackId = 't2';
+      answer();
+      await exporting;
+      expect(tx.confirm).toBeNull();
+      expect(loopExportLine()).toBeNull();
+      expect(ex.preparing).toBe(false);
+    }
+    expect(sent('start_export')).toHaveLength(0);
+  });
+
+  it('does not tell a start error on another track', async () => {
+    handlers.start_export = () => { pl.trackId = 't2'; throw 'An export is running'; };
+    await exportLoop();
+    expect(loopExportLine()).toBeNull();
+    expect(logs()).toContain('export failed message=An export is running');
+  });
+
   it('picks another folder', async () => {
     handlers.choose_tascam_folder = () => '/media/T';
     await changeTascamFolder();

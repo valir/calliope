@@ -36,9 +36,11 @@ function show(message: string, error: boolean): void {
 }
 
 async function startLoop(plan: ExportPlan): Promise<void> {
+  const id = pl.trackId;
   const error = await launch(plan);
   if (error === null) return;
-  show(`${FAILED}: ${error}`, true);
+  // Told on the track it belongs to only; the log keeps it either way.
+  if (pl.trackId === id) show(`${FAILED}: ${error}`, true);
   void frontendLog(`export failed message=${error}`);
 }
 
@@ -57,7 +59,8 @@ export async function exportLoop(): Promise<void> {
     try {
       plan = await prepareLoopExport(id);
     } catch (e) {
-      show(`${FAILED}: ${e}`, true);
+      // An answer that arrives on another track is dropped.
+      if (pl.trackId === id) show(`${FAILED}: ${e}`, true);
       void frontendLog('export prepare target=tascam result=refused exists=false');
       return;
     }
@@ -66,6 +69,7 @@ export async function exportLoop(): Promise<void> {
       return;
     }
     void frontendLog(`export prepare target=tascam result=plan exists=${plan.exists}`);
+    if (pl.trackId !== id) return;
     if (plan.exists) tx.confirm = plan;
     else await startLoop(plan);
   } finally {

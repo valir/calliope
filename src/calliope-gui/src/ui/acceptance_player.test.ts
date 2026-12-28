@@ -125,7 +125,7 @@ describe('AC2-4, 9: pane structure and the inactive state', () => {
     for (const n of ['Slower', 'Faster', 'Reset']) expect(within(speed).getByRole('button', { name: n })).toBeTruthy();
     expect(screen.queryByText(/Comes in a later update/)).toBeNull();
     expect(document.querySelector('[title="Comes in a later update"]')).toBeNull();
-    // The Loops group has two rows (list and range; playback, ending in the Training button, and status).
+    // The Loops group has two rows (list and range; playback, ending in the Tascam buttons, and status).
     const loops = screen.getByRole('group', { name: 'Loops' });
     expect(loops.children).toHaveLength(2);
     const [first, second] = Array.from(loops.children) as HTMLElement[];
@@ -133,7 +133,9 @@ describe('AC2-4, 9: pane structure and the inactive state', () => {
     expect(second.children[0].getAttribute('aria-label')).toBe('Loop playback');
     expect(second.children[1]).toBe(screen.getByTestId('loop-status'));
     const playbackButtons = Array.from(second.children[0].querySelectorAll('button')).map((b) => b.textContent?.trim());
-    expect(playbackButtons).toEqual(['Play', 'Loop On', 'Count-In', 'Train…']);
+    // The last one is the folder button: an icon with a name.
+    expect(playbackButtons).toEqual(['Play', 'Loop On', 'Count-In', 'Train…', 'To Tascam', '']);
+    expect(second.children[0].querySelectorAll('button')[5].getAttribute('aria-label')).toBe('Choose another Tascam folder');
     // The popover is not in the DOM until opened.
     expect(document.querySelector('[aria-label="Speed training"]')).toBeNull();
   });

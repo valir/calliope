@@ -3,6 +3,14 @@
   import { formatBar, parseBar, formatLoopTime, parseLoopTime } from '$lib/bar-format';
   import type { Boundary, PlayerLoop } from '$lib/ipc';
   import TrainingPopover from './TrainingPopover.svelte';
+  import FolderIcon from '@lucide/svelte/icons/folder';
+  import { onMount, untrack } from 'svelte';
+  import ConfirmDialog from '../ConfirmDialog.svelte';
+  import { confirmText } from '$lib/export-format';
+  import { cancel, ex, isRunning } from '$lib/export-state.svelte';
+  import {
+    answerLoopConfirm, changeTascamFolder, clearLoopExport, exportLoop, loopExportShort, tx,
+  } from '$lib/loop-export.svelte';
   import { formatTraining } from '$lib/speed-format';
   import { loop, pl } from '$lib/player-state.svelte';
 
@@ -72,7 +80,48 @@
   const flags = (repeat: boolean, count_in: boolean): void => void loop({ kind: 'flags', repeat, count_in });
   const btn = 'h-[3.25rem] px-2 text-lg';
   const error = $derived(snap?.loop_message || pl.actionError || '');
-  const status = $derived(error || (pl.transport.training ? `Training ${formatTraining(pl.transport.training)}` : ''));
+  const running = $derived(isRunning());
+  const exporting = $derived(running && ex.snap?.target === 'tascam');
+  const short = $derived(loopExportShort());
+  // Priority: loop error, export progress, Training progress, export result.
+  const status = $derived(
+    error || (exporting && short) || (pl.transport.training ? `Training ${formatTraining(pl.transport.training)}` : short),
+  );
+  const statusIsError = $derived(error !== '' || status === 'Export failed');
+  // Why "To Tascam" is disabled; null while it is enabled or reads "Cancel".
+  const tascamReason = $derived(
+    exporting ? null : !active ? 'Open a track first' : !complete ? 'Set the loop end first' : running ? 'An export is running' : null,
+  );
+
+  function tascamClick(e: MouseEvent): void {
+    if (!exporting) void exportLoop();
+    // The second click of a double click on "To Tascam" must not cancel.
+    else if (e.detail <= 1) void cancel();
+  }
+
+  // A result or refusal belongs to the track it was shown on.
+  let shownTrack = pl.trackId;
+  $effect(() => {
+    const id = pl.trackId;
+    if (id === shownTrack) return;
+    shownTrack = id;
+    untrack(clearLoopExport);
+  });
+
+  // An overwrite question does not outlive the view: "No", also for one set after the view had gone.
+  onMount(() => {
+    void answerLoopConfirm(false);
+    return () => void answerLoopConfirm(false);
+  });
+
+  let confirmOpen = $state(false);
+  let confirmMessage = $state('');
+  $effect(() => {
+    if (tx.confirm) {
+      confirmMessage = confirmText(tx.confirm.path);
+      confirmOpen = true;
+    }
+  });
   const box = 'w-20 rounded-md border border-input bg-background px-2 py-1 text-center text-xl tabular-nums';
 </script>
 
@@ -129,7 +178,17 @@
       <Button variant="outline" class="{btn} {cur?.count_in ? pressed : ''}" aria-pressed={cur?.count_in ?? false} disabled={!active || !complete}
         onclick={() => cur && flags(cur.repeat, !cur.count_in)}>Count-In</Button>
       <TrainingPopover />
+      <Button variant="outline" class="{btn} w-[6.5rem]" data-testid="loop-tascam" disabled={tascamReason !== null}
+        title={tascamReason ?? undefined} onclick={tascamClick}>{exporting ? 'Cancel' : 'To Tascam'}</Button>
+      <Button variant="outline" class="{btn} w-11 px-0" data-testid="loop-tascam-folder" disabled={running}
+        aria-label="Choose another Tascam folder" title="Choose another Tascam folder" onclick={() => void changeTascamFolder()}><FolderIcon class="size-5" /></Button>
     </div>
-    <span class="line-clamp-2 min-h-5 min-w-0 flex-1 basis-48 text-base leading-tight {error ? 'text-destructive' : ''}" title={status || undefined} role="status" data-testid="loop-status">{status}</span>
+    <span class="line-clamp-2 min-h-5 min-w-0 flex-1 basis-48 text-base leading-tight {statusIsError ? 'text-destructive' : ''}" title={status || undefined} role="status" data-testid="loop-status">{status}</span>
   </div>
 </div>
+
+<ConfirmDialog
+  bind:open={confirmOpen}
+  message={confirmMessage}
+  onanswer={(yes) => void answerLoopConfirm(yes)}
+/>

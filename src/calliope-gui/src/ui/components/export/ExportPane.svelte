@@ -25,10 +25,12 @@
   const slowDisabled = $derived(
     !info?.count_in || !info.available || running || ex.preparing || ex.confirm !== null || ex.slowSaving,
   );
+  // A Tascam export runs here too (one export slot), but its result is told in the Player only.
+  const ended = $derived(ex.snap?.target === 'tascam' ? null : ex.snap);
   const resultLine = $derived(
-    ex.message !== '' ? `Export failed: ${ex.message}` : ex.notice !== '' ? ex.notice : resultText(ex.snap),
+    ex.message !== '' ? `Export failed: ${ex.message}` : ex.notice !== '' ? ex.notice : resultText(ended),
   );
-  const resultIsError = $derived(ex.message !== '' || ex.notice !== '' || ex.snap?.phase === 'failed');
+  const resultIsError = $derived(ex.message !== '' || ex.notice !== '' || ended?.phase === 'failed');
 
   let confirmOpen = $state(false);
   let confirmMessage = $state('');
@@ -269,8 +271,8 @@
         class="min-h-10 text-sm break-all {resultIsError ? 'text-amber-700 dark:text-primary' : ''}"
         data-testid="export-result"
       >{resultLine}</p>
-      {#if ex.snap?.phase === 'done' && ex.snap.info_error}
-        <p role="alert" class="text-sm break-all text-amber-700 dark:text-primary" data-testid="export-info-error">{ex.snap.info_error}</p>
+      {#if ended?.phase === 'done' && ended.info_error}
+        <p role="alert" class="text-sm break-all text-amber-700 dark:text-primary" data-testid="export-info-error">{ended.info_error}</p>
       {/if}
     {/if}
   </div>

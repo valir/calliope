@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import ExportView from './ExportView.svelte';
 import { lib, resetLibrary, selectTrack } from '$lib/library-state.svelte';
-import { resetExport } from '$lib/export-state.svelte';
+import { ex, launch, resetExport } from '$lib/export-state.svelte';
 import { FIXTURE_TRACKS } from '$lib/fixture-tracks';
 import type { ExportInfo, ExportPlan, ExportSnapshot } from '$lib/ipc';
 
@@ -232,6 +232,26 @@ describe('Export view', () => {
     await waitFor(() => expect(names().filter((n) => n === 'export_info').length).toBeGreaterThan(infoCalls));
     await waitFor(() => expect((screen.getByLabelText('Memory') as HTMLInputElement).value).toBe('8'));
     expect(btn('MP3 file').disabled).toBe(false);
+  });
+
+  it('a Tascam export shows its progress while it runs, but no result and no refill', async () => {
+    await renderWithTrack();
+    await launch({ token: 'tok', path: '/t/MUSIC/practice/a.wav', exists: false, base: '/t' });
+    ex.snap!.target = 'tascam';
+    send({ phase: 'writing', progress: 0.42 });
+    await waitFor(() => expect(screen.getByTestId('export-progress').textContent)
+      .toBe(`Exporting ${TRACK.title} to /out/a.mp3 · 42 %`));
+    expect(btn('MP3 file').disabled).toBe(true);
+    expect(btn('to BOSS RC-5').disabled).toBe(true);
+    expect(reason()).toBe('An export is running');
+    const infoCalls = names().filter((n) => n === 'export_info').length;
+    await fireEvent.input(screen.getByLabelText('Memory'), { target: { value: '42' } });
+    info = { ...info, memory: 8 };
+    send({ phase: 'done', path: '/t/MUSIC/practice/a.wav', clipped: 0, root: '/tmp/repo', records: [], info_error: null });
+    await waitFor(() => expect(btn('MP3 file').disabled).toBe(false));
+    expect(screen.getByTestId('export-result').textContent).toBe('');
+    expect(names().filter((n) => n === 'export_info')).toHaveLength(infoCalls);
+    expect((screen.getByLabelText('Memory') as HTMLInputElement).value).toBe('42');
   });
 
   it('Cancel sends cancel_export and shows the cancelled text', async () => {

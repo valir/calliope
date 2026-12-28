@@ -5,6 +5,7 @@
   import { load, lib, selectedTrack } from '$lib/library-state.svelte';
   import { attachPlayer, syncSelection, togglePlay, loop, jumpSection, speedStep, pl } from '$lib/player-state.svelte';
   import { frontendLog } from '$lib/ipc';
+  import { attachExport, ex } from '$lib/export-state.svelte';
 
   let searchRef = $state<HTMLInputElement | null>(null);
   let collapsed = $state(false);
@@ -14,6 +15,8 @@
     if (lib.mode !== 'edit') void load();
     // After a webview reload the backend may still hold a session.
     if (!lib.selectedId) void attachPlayer();
+    // The same for an export, whose progress the Loops group shows.
+    if (!ex.snap && !ex.preparing) void attachExport();
   });
 
   // The player follows the selected track (shared with the Library).
