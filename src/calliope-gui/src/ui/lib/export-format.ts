@@ -43,7 +43,7 @@ export function resultText(snap: ExportSnapshot | null): string {
         `Written to ${snap.path}.` +
         (snap.target === 'rc5' ? ' Eject the RC-5 before unplugging it.' : '') +
         (snap.target === 'rc500' ? ' Eject the RC-500 before unplugging it.' : '') +
-        (snap.target === 'tascam-loop' ? ' Eject the Tascam before you unplug it.' : '')
+        (snap.target === 'tascam' || snap.target === 'tascam-loop' ? ' Eject the Tascam before you unplug it.' : '')
       );
     case 'failed':
       return `Export failed: ${snap.message ?? 'unknown error'}`;
@@ -85,7 +85,7 @@ export function formatStamp(iso: string): string {
 
 export interface ExportRow { id: string; label: string; value: string }
 
-/** One read-only row per export kind present: RC-5, RC-500, MP3, OGG. */
+/** One read-only row per export kind present: RC-5, RC-500, Tascam, MP3, OGG. */
 export function exportRows(exports?: TrackExports): ExportRow[] {
   if (!exports) return [];
   const row = (id: string, label: string, what: string, at: string): ExportRow => {
@@ -98,6 +98,7 @@ export function exportRows(exports?: TrackExports): ExportRow[] {
     const r = exports.rc500;
     rows.push(row('track-export-rc500', 'RC-500', `memory ${r.memory}, track ${r.track}`, r.at));
   }
+  if (exports.tascam) rows.push(row('track-export-tascam', 'Tascam', exports.tascam.path, exports.tascam.at));
   if (exports.mp3) rows.push(row('track-export-mp3', 'MP3', exports.mp3.path, exports.mp3.at));
   if (exports.ogg) rows.push(row('track-export-ogg', 'OGG', exports.ogg.path, exports.ogg.at));
   return rows;
@@ -107,7 +108,9 @@ export function exportRows(exports?: TrackExports): ExportRow[] {
 export function lastText(kind: ExportKind, last?: TrackExports | null): string {
   const e = last?.[kind];
   if (!e) return '';
-  const what = 'track' in e ? `memory ${e.memory}, track ${e.track}` : 'memory' in e ? `memory ${e.memory}` : e.path;
+  // All of the Tascam's files are in MUSIC/backing: leaving it out saves a line.
+  const path = 'path' in e ? e.path.replace(/^MUSIC\/backing\//, '') : '';
+  const what = 'track' in e ? `memory ${e.memory}, track ${e.track}` : 'memory' in e ? `memory ${e.memory}` : path;
   const day = formatDay(e.at);
   return day ? `Last: ${what}, ${day}` : `Last: ${what}`;
 }

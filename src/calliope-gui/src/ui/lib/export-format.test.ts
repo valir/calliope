@@ -58,6 +58,8 @@ describe('texts', () => {
       .toBe('Written to /r/ROLAND/WAVE/007_2/007_2.WAV. Eject the RC-500 before unplugging it.');
     expect(resultText(snap({ phase: 'done', target: 'tascam-loop', path: '/t/MUSIC/practice/a.wav' })))
       .toBe('Written to /t/MUSIC/practice/a.wav. Eject the Tascam before you unplug it.');
+    expect(resultText(snap({ phase: 'done', target: 'tascam', path: '/t/MUSIC/backing/B/A/03 - S.wav' })))
+      .toBe('Written to /t/MUSIC/backing/B/A/03 - S.wav. Eject the Tascam before you unplug it.');
     expect(resultText(snap({ phase: 'failed', message: 'disk full' }))).toBe('Export failed: disk full');
     expect(resultText(snap({ phase: 'cancelled' }))).toBe('Export cancelled; nothing was written.');
     expect(resultText(snap())).toBe('');
@@ -116,6 +118,17 @@ describe('export info texts', () => {
     expect(exportRows(none)).toEqual([]);
     expect(exportRows(undefined)).toEqual([]);
     expect(exportRows({ ...none, ogg: { path: '/o.ogg', at: '' } })[0].value).toBe('/o.ogg');
+  });
+  it('the Tascam row and its Last: line', () => {
+    const tascam = { path: 'MUSIC/backing/B/A/03 - S.wav', at: '2026-10-24T18:33:00Z' };
+    expect(exportRows({ ...last, tascam })).toEqual([
+      { id: 'track-export-rc5', label: 'RC-5', value: 'memory 7 (2026-10-24 21:30)' },
+      { id: 'track-export-tascam', label: 'Tascam', value: 'MUSIC/backing/B/A/03 - S.wav (2026-10-24 21:33)' },
+      { id: 'track-export-mp3', label: 'MP3', value: '/m/A - B.mp3 (2026-10-24 21:32)' },
+    ]);
+    expect(lastText('tascam', { ...last, tascam })).toBe('Last: B/A/03 - S.wav, 2026-10-24');
+    expect(lastText('tascam', { ...last, tascam: { path: 'MUSIC/BACKING/S.wav', at: '' } })).toBe('Last: MUSIC/BACKING/S.wav');
+    expect(lastText('tascam', last)).toBe('');
   });
   it('lastText', () => {
     expect(lastText('rc5', last)).toBe('Last: memory 7, 2026-10-24');

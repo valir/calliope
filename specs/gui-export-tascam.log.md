@@ -3,3 +3,4 @@ plan | architect | done (plan and layout approved by the owner; task 2: qwen4 ge
 task 1 | The loop kind gets its own name | implementer (sonnet) | done
 task 2 | fat_name | local (qwen4, wrote the function from rules and a test; first try, 45 s) | done
 task 3 | The tascam entry of the export record | local (qwen4, exact edits, first try, 60 s) | done
+task 8 | Types, Library row and "Last:" text | local (qwen4, exact edits, first try, 48 s) | done

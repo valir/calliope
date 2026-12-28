@@ -42,6 +42,8 @@ export interface TrackExports {
   rc5: Rc5Export | null;
   /** Optional so existing test literals stay valid; Rust always sends it. */
   rc500?: Rc500Export | null;
+  /** Its path is relative to the drive. Optional for the same reason. */
+  tascam?: FileExport | null;
   mp3: FileExport | null; ogg: FileExport | null;
 }
 export interface TrackRecord {
@@ -537,10 +539,11 @@ export const playerLoop = (id: string, action: LoopAction): Promise<PlayerSnapsh
   invoke<PlayerSnapshot>('player_loop', { id, action });
 
 // Export: mirrors src/export_job.rs and src/export_ipc.rs.
-export type ExportKind = 'rc5' | 'rc500' | 'mp3' | 'ogg';
+export type ExportKind = 'rc5' | 'rc500' | 'tascam' | 'mp3' | 'ogg';
 export type ExportTargetReq =
   | { kind: 'rc5'; memory: string; reuse: string | null }
   | { kind: 'rc500'; memory: string; track: 1 | 2; reuse: string | null }
+  | { kind: 'tascam' }
   | { kind: 'mp3' }
   | { kind: 'ogg' };
 export interface CountInInfo {
@@ -561,6 +564,8 @@ export interface ExportInfo {
   memory: number;
   rc500_memory: number;
   rc500_track: number;
+  /** The Tascam drive in use: remembered and mounted now; null = the next export asks. */
+  tascam_dir?: string | null;
   last: TrackExports;
 }
 /** `base` is the folder an RC-5 or RC-500 plan writes into (the destination folder for the others). */
