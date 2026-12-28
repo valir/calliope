@@ -161,6 +161,7 @@ tester for the features.
 - [x] `gui-export-slow-count-in.md`: slow count-in feature
 - [x] `gui-export-rc500.md`: export to Boss RC-500
 - [x] `gui-player-transmport.md`: player transport adjustement
+- [x] `gui-loop-export-tascam.md`: export loops to tascam
 - [ ] `gui-tablatures.md`: associate tablature to backing track
 - [ ] `gui-manipulate-backing-track.md`: associate tempo and MIDI commands into the backing track
 - [ ] `stems-empty-detection.md`: better detection of the empty resulting stems
