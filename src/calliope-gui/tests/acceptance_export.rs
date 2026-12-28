@@ -3741,3 +3741,256 @@ fn ac_tascam_cancel_leaves_the_drive_as_it_was() {
         e.repo_unchanged();
     }
 }
+
+// ==== a loop to the Tascam: QA additions ====
+
+/// `frames` frames of noise at `rate` with `channels` channels, written over `file`.
+fn noise(file: &Path, rate: u32, channels: u32, frames: u64) {
+    let status = Command::new(real_ffmpeg())
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("anoisesrc=r={rate}:a=0.5:seed=11"))
+        .arg("-af")
+        .arg(format!("atrim=end_sample={frames}"))
+        .args(["-ac", &channels.to_string(), "-sample_fmt", "s16"])
+        .arg(file)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// `player.json` of track `n` without a tempo: one loop, in times.
+fn time_loop(e: &mut Env, n: u32, start_ms: f64, end_ms: f64) {
+    let j = serde_json::json!({"schema_version": 6, "current_loop": "loop-1",
+        "loops": [{"id": "loop-1", "start": {"ms": start_ms}, "end": {"ms": end_ms},
+            "repeat": true, "count_in": false}]});
+    write_tempo(e, n, j);
+}
+
+#[test]
+fn ac_tascam_a_loop_ending_at_or_near_the_end_of_the_track_is_written() {
+    let mut e = Env::new();
+    let drive = e.tascam("drive");
+    // 144005 frames at 48 kHz: ffmpeg gives one frame less than the rounded length at 44.1 kHz.
+    let cases = [
+        (404, "backing.flac", Some((48_000, 144_005))),
+        (404, "backing.flac", Some((22_050, 66_151))),
+        (403, "backing.mp3", None),
+    ];
+    for (n, source, generated) in cases {
+        if let Some((rate, frames)) = generated {
+            noise(&e.track_dir(n).join(source), rate, 2, frames);
+        }
+        let (ol, or) = decode(&e.track_dir(n).join(source));
+        // The track's length in export frames, as the Player counts it.
+        let total = match generated {
+            Some((rate, f)) => ((f * 44100 + u64::from(rate) / 2) / u64::from(rate)) as usize,
+            None => ol.len(),
+        };
+        assert!(total - ol.len() <= 1, "{source}: {total} {}", ol.len());
+        let from = 44_100;
+        let ms = |frame: usize| frame as f64 * 1000.0 / 44100.0;
+        // (the loop's end in ms, the frame it must end at)
+        let ends = [
+            (ms(total) + 5000.0, total),
+            (ms(total), total),
+            ((ms(total)).floor(), {
+                (ms(total).floor() * 44.1).round() as usize
+            }),
+            (ms(total - 1), total - 1),
+            (ms(total - 2), total - 2),
+            (ms(total) - 5.0, total - 220),
+        ];
+        for (end_ms, end) in ends {
+            time_loop(&mut e, n, 1000.0, end_ms);
+            let file = e.export_loop(n, &drive);
+            let (_, l, r) = read_wav(&file);
+            // Only a resampler's rounding at the very end of the track may be missing.
+            let want = end.min(ol.len()) - from;
+            assert_eq!(
+                l.len(),
+                want,
+                "{source} {generated:?}: loop ending at frame {end}"
+            );
+            assert!(l == ol[from..from + want] && r == or[from..from + want]);
+        }
+    }
+}
+
+/// The default loop of the Player's `+` near the end of the track ends with the track.
+#[test]
+fn ac_tascam_the_players_own_loop_at_the_end_of_the_track_is_written() {
+    let mut e = Env::new();
+    let drive = e.tascam("drive");
+    for (rate, frames) in [(48_000, 144_005), (22_050, 66_151)] {
+        noise(&e.track_dir(404).join("backing.flac"), rate, 2, frames);
+        let _ = std::fs::remove_file(e.track_dir(404).join("player.json"));
+        let (mut m, _) = e.open_player(404);
+        m.seek(&id(404), 2500, Instant::now()).unwrap();
+        m.loop_action(&id(404), LoopAction::Add, Instant::now())
+            .unwrap();
+        m.close();
+        e.before = tree(&e.repo);
+        let file = e.export_loop(404, &drive);
+        let (_, l, _) = read_wav(&file);
+        let total = (frames * 44100 + u64::from(rate) / 2) / u64::from(rate);
+        let want = total as i64 - 110_250;
+        assert!(
+            (want - 50..=want).contains(&(l.len() as i64)),
+            "{rate}: {} frames, about {want} wanted",
+            l.len()
+        );
+    }
+}
+
+#[test]
+fn ac_tascam_export_is_what_the_player_plays() {
+    let mut e = Env::new();
+    let drive = e.tascam("drive");
+    // 404 becomes a mono 44.1 kHz FLAC; 401 is a stereo FLAC and 403 an MP3.
+    noise(&e.track_dir(404).join("backing.flac"), 44_100, 1, 176_400);
+    for n in [401, 403, 404] {
+        for count_in in [false, true] {
+            // A second section at 90 BPM from 2 s (tick 64); the loop is its first two beats.
+            let j = serde_json::json!({"schema_version": 6,
+                "tempo": {"beats_per_bar": 4, "segments": [
+                    {"start_ms": 0, "bpm": 120, "metronome": false},
+                    {"start_ms": 2000, "bpm": 90, "metronome": false}]},
+                "loops": [loop_json("loop-1", (64, 96), count_in)],
+                "current_loop": "loop-1"});
+            write_tempo(&mut e, n, j);
+            let file = e.export_loop(n, &drive);
+            let (_, l, r) = read_wav(&file);
+            // 2 s to 3.333 s is 58800 frames; the count-in is one bar (and more) at 90 BPM.
+            let lead = l.len() - 58_800;
+            assert_eq!(lead, if count_in { 4 * 29_400 } else { 0 }, "{n}");
+
+            let (mut m, backend) = e.open_player(n);
+            m.loop_action(&id(n), LoopAction::Play, Instant::now())
+                .unwrap();
+            let played = backend.pull(l.len());
+            assert_eq!(played.len(), 2 * l.len());
+            // The Player declicks where playback jumps (5 ms); the file has no fade, so the first
+            // and last 10 ms of the loop are left to the comparison with the source elsewhere.
+            let edge = |k: usize| k + 441 >= l.len() || (lead..lead + 441).contains(&k);
+            let diff = played
+                .chunks_exact(2)
+                .enumerate()
+                .filter(|(k, _)| !edge(*k))
+                .filter(|(k, f)| (f[0] - l[*k]).abs() > 1e-4 || (f[1] - r[*k]).abs() > 1e-4)
+                .map(|(k, f)| (k, f[0], f[1], l[k], r[k]))
+                .collect::<Vec<_>>();
+            assert!(
+                diff.is_empty(),
+                "{n} count_in={count_in}: {} frames differ, first {:?}, last {:?}",
+                diff.len(),
+                diff.first(),
+                diff.last()
+            );
+            m.close();
+            e.before = tree(&e.repo);
+        }
+    }
+}
+
+#[test]
+fn ac_tascam_names_are_valid_on_fat() {
+    let long = "Ä very long title ".repeat(20);
+    let cases = [
+        (
+            "a\\b/c:d*e?f\"g<h>i|j\tk",
+            BAND,
+            format!("a_b_c_d_e_f_g_h_i_j_k - {BAND} - loop 1.wav"),
+        ),
+        (
+            "Éte à Zürich",
+            "Motörhead",
+            "Éte à Zürich - Motörhead - loop 1.wav".to_string(),
+        ),
+        ("No Band.", "", "No Band - loop 1.wav".to_string()),
+        (long.as_str(), long.as_str(), String::new()),
+    ];
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, false);
+    let drive = e.tascam("drive");
+    for (title, band, want) in cases {
+        set_text(&mut e, 401, "title", title);
+        set_text(&mut e, 401, "band", band);
+        let file = e.export_loop(401, &drive);
+        assert!(file.is_file());
+        let name = file.file_name().unwrap().to_str().unwrap();
+        if want.is_empty() {
+            assert!(name.starts_with("Ä very long title"), "{name}");
+            assert!(name.ends_with(" - loop 1.wav"), "{name}");
+            assert!(name.encode_utf16().count() <= 200, "{name}");
+        } else {
+            assert_eq!(name, want);
+        }
+    }
+}
+
+#[test]
+fn ac_tascam_loop_number_follows_a_loop_added_before_it() {
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, false);
+    let drive = e.tascam("drive");
+    let first = e.export_loop(401, &drive);
+    assert!(first.to_str().unwrap().ends_with("loop 1.wav"));
+    let (mut m, _) = e.open_player(401);
+    m.seek(&id(401), 0, Instant::now()).unwrap();
+    m.loop_action(&id(401), LoopAction::Add, Instant::now())
+        .unwrap();
+    m.loop_action(&id(401), LoopAction::Select(1), Instant::now())
+        .unwrap();
+    m.close();
+    e.before = tree(&e.repo);
+    let moved = e.export_loop(401, &drive);
+    assert!(moved.to_str().unwrap().ends_with("loop 2.wav"), "{moved:?}");
+    assert!(std::fs::read(first).unwrap() == std::fs::read(moved).unwrap());
+}
+
+#[test]
+fn ac_tascam_drive_that_cannot_take_the_file_is_left_as_it_was() {
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, false);
+    let music_file = e.folder("music-file");
+    std::fs::write(music_file.join("MUSIC"), b"x").unwrap();
+    let practice_file = e.tascam("practice-file");
+    std::fs::write(practice_file.join("MUSIC/practice"), b"x").unwrap();
+    for (base, what) in [
+        (&music_file, "No MUSIC folder"),
+        (&practice_file, "practice is not a folder"),
+    ] {
+        let before = tree(base);
+        e.script_answer("export-tascam", base);
+        let err = e.prepare_loop(401).unwrap_err();
+        assert!(err.contains(what), "{err}");
+        assert!(tree(base) == before);
+        assert_eq!(e.settings().get().tascam_dir, None);
+    }
+
+    // Read-only: MUSIC (no `practice` yet), then `practice` itself.
+    for ro in ["MUSIC", "MUSIC/practice"] {
+        let base = e.tascam(&format!("ro-{}", ro.len()));
+        let dir = base.join(ro);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = tree(&base);
+        let _ = std::fs::remove_file(&e.settings_file);
+        e.script_answer("export-tascam", &base);
+        let plan = e.prepare_loop(401).unwrap().unwrap();
+        let result = e.start(&plan.token, false);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let err = result.unwrap_err();
+        assert!(err.starts_with("Cannot write to "), "{err}");
+        assert!(tree(&base) == before, "{ro}");
+    }
+
+    // `PRACTICE` in another case is the same folder on FAT: it is used, not doubled.
+    let base = e.tascam("upper");
+    std::fs::create_dir(base.join("MUSIC/PRACTICE")).unwrap();
+    let _ = std::fs::remove_file(&e.settings_file);
+    e.script_answer("export-tascam", &base);
+    let plan = e.prepare_loop(401).unwrap().unwrap();
+    assert!(Path::new(&plan.path).starts_with(base.join("MUSIC/PRACTICE")));
+    e.repo_unchanged();
+}

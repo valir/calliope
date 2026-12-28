@@ -16,3 +16,4 @@ GUI suite | whole, on 4fff91d, nine binaries at once | orchestrator | FAILED: 10
 reviewer | APPROVED, 4 minors (all being fixed) | reviewer | done
 fix round 1 | the four minor review findings; race in the GUI test `loops` | implementer (sonnet) + orchestrator | done
 GUI suite | whole, on 029b442, three binaries at a time | orchestrator | done (87 of 87)
+tester | every criterion passes, no bugs, 6 tests added | tester | done
