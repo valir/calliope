@@ -14,3 +14,4 @@ task 7 | Headless acceptance tests | implementer (sonnet) | done
 task 11 | GUI test and visual review | implementer (sonnet) | done; export_mp3_and_ogg overflowed by 52 px with a very long folder: orchestrator shortens the folder in the "Last:" lines (two lines at most, whole text as tooltip)
 task 12 | Documentation | implementer (sonnet) | done
 reviewer | APPROVED, 7 minors: 6 to be fixed, a hanging mount goes to the report | reviewer | done
+GUI suite | whole, on 401e42c, three binaries at a time | orchestrator | done (88 of 88)
