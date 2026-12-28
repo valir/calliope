@@ -14,7 +14,7 @@ use calliope_lib::process;
 use serde::{Deserialize, Serialize};
 
 use crate::backing_render::Throttle;
-use crate::export_audio::{self, count_in_plan, CountInPlan, Output, Pipeline, CANCELLED};
+use crate::export_audio::{self, count_in_plan, CountInPlan, Layout, Output, Pipeline, CANCELLED};
 pub use crate::export_rules::ExportKind;
 use crate::export_rules::{self, has_encoder, StreamInfo, NO_TEMPO_REASON};
 use crate::fsutil::sync_dir;
@@ -855,7 +855,7 @@ impl Work {
             source: pl.source.clone(),
             rate: pl.rate,
             channels: pl.channels,
-            plan: self.count_in.clone(),
+            layout: Layout::from(&self.count_in),
             part: self.part.clone(),
             pace: self.pace,
         };

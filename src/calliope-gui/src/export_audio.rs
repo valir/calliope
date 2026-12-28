@@ -1,6 +1,7 @@
 //! The audio pipeline of an export (plan sections 2.3 and 2.4): the count-in layout, the Player's
 //! click mixed at exact frames, and the run that streams `ffmpeg` (decoder) through Rust (silence
-//! as long as the count-in, then the count-in ticks) into the RC-5 WAV or into a second `ffmpeg` (encoder). No Tauri.
+//! as long as the count-in, then the count-in ticks) into the RC-5 WAV or into a second `ffmpeg` (encoder).
+//! A [`Layout`] says what of the source is used; a loop export stops the decoder at its end. No Tauri.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use calliope_lib::process::{self, CancelHandle};
 
 use crate::export_rules::ExportKind;
+use crate::loop_cut::LoopCut;
 use crate::metronome::Click;
 use crate::tempo_map::TempoMap;
 use crate::wav::WavWriter;
@@ -86,6 +88,40 @@ pub fn count_in_plan(map: &TempoMap, rate: u32, slow: bool) -> Option<CountInPla
     })
 }
 
+/// What goes into the output: `lead_frames` of silence, then the source without its first
+/// `skip_frames`, at most `take_frames` of it. All values are frames at the export's rate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    pub lead_frames: u64,
+    pub skip_frames: u64,
+    /// `None`: the source to its end.
+    pub take_frames: Option<u64>,
+    /// The output frames at which a click starts.
+    pub ticks: Vec<u64>,
+}
+
+impl From<&CountInPlan> for Layout {
+    fn from(p: &CountInPlan) -> Self {
+        Self {
+            lead_frames: p.lead_frames,
+            skip_frames: p.skip_frames,
+            take_frames: None,
+            ticks: p.ticks.to_vec(),
+        }
+    }
+}
+
+impl From<&LoopCut> for Layout {
+    fn from(c: &LoopCut) -> Self {
+        Self {
+            lead_frames: c.count_in.map_or(0, |p| p.start),
+            skip_frames: c.from,
+            take_frames: Some(c.frames),
+            ticks: c.count_in.map_or_else(Vec::new, |p| p.clicks.to_vec()),
+        }
+    }
+}
+
 /// Adds the ticks that overlap `block` (interleaved, `channels`, starting at output frame
 /// `start`). Only the samples under a tick are touched; they are clamped to [-1, 1]. Returns
 /// how many samples were clamped.
@@ -93,7 +129,7 @@ pub(crate) fn mix_ticks(
     block: &mut [f32],
     channels: usize,
     start: u64,
-    plan: &CountInPlan,
+    ticks: &[u64],
     click: &[f32],
 ) -> u32 {
     if channels == 0 {
@@ -102,7 +138,7 @@ pub(crate) fn mix_ticks(
     let frames = (block.len() / channels) as u64;
     let end = start + frames;
     let mut clipped = 0;
-    for &t in &plan.ticks {
+    for &t in ticks {
         let t_end = t + click.len() as u64;
         if t >= end || t_end <= start {
             continue;
@@ -247,7 +283,7 @@ pub(crate) struct Pipeline {
     pub source: PathBuf,
     pub rate: u32,
     pub channels: u32,
-    pub plan: CountInPlan,
+    pub layout: Layout,
     /// The part file being written (for the error texts).
     pub part: PathBuf,
     /// Tests only: the export takes `pace` times the audio's duration.
@@ -266,7 +302,7 @@ pub(crate) enum Output {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunStats {
-    /// Frames written (lead + original - skipped).
+    /// Frames written (lead + the part of the original that was used).
     pub frames: u64,
     /// Samples clamped under a tick.
     pub clipped: u32,
@@ -339,7 +375,7 @@ fn pace_wait(t0: Instant, frames: u64, rate: u32, pace: f64, cancel: &AtomicBool
 struct Writer<'a> {
     sink: Option<Sink>,
     channels: usize,
-    plan: &'a CountInPlan,
+    layout: &'a Layout,
     click: Vec<f32>,
     pos: u64,
     clipped: u32,
@@ -349,7 +385,13 @@ struct Writer<'a> {
 impl Writer<'_> {
     /// Mixes the ticks into `block` (whole frames) and writes it.
     fn emit(&mut self, block: &mut [f32]) -> std::io::Result<()> {
-        self.clipped += mix_ticks(block, self.channels, self.pos, self.plan, &self.click);
+        self.clipped += mix_ticks(
+            block,
+            self.channels,
+            self.pos,
+            &self.layout.ticks,
+            &self.click,
+        );
         self.pos += (block.len() / self.channels) as u64;
         match self.sink.as_mut() {
             Some(Sink::Wav(w)) => w.write(block),
@@ -368,7 +410,8 @@ impl Writer<'_> {
 
 /// Runs the export: the encoder first (when there is one), then the decoder; writes the
 /// `lead` frames of silence, then the decoded original, with the ticks mixed in at their
-/// frames. `progress(frames_written)` is called after every block. Errors are plain
+/// frames. When the layout's `take` is reached the decoder is stopped, which is a normal end.
+/// `progress(frames_written)` is called after every block. Errors are plain
 /// messages; a cancel returns [`CANCELLED`].
 pub(crate) fn run(
     p: &Pipeline,
@@ -397,7 +440,7 @@ pub(crate) fn run(
     let mut writer = Writer {
         sink: Some(sink),
         channels,
-        plan: &p.plan,
+        layout: &p.layout,
         click: Click::new(p.rate).samples().to_vec(),
         pos: 0,
         clipped: 0,
@@ -453,7 +496,7 @@ pub(crate) fn run(
     };
 
     // 1. The silence of the count-in.
-    let mut remaining = p.plan.lead_frames;
+    let mut remaining = p.layout.lead_frames;
     let mut buf: Vec<f32> = Vec::new();
     while remaining > 0 {
         if cancel.load(Ordering::SeqCst) {
@@ -482,12 +525,18 @@ pub(crate) fn run(
     // 2. The original.
     let frame_bytes = channels * 4;
     let mut pending: Vec<u8> = Vec::new();
-    let mut skip_left = p.plan.skip_frames;
+    let mut skip_left = p.layout.skip_frames;
+    let mut take_left = p.layout.take_frames;
+    let mut taken_all = false;
     loop {
         if cancel.load(Ordering::SeqCst) {
             drop(rx);
             stop(&mut decoder, &mut encoder, &mut writer);
             return Err(CANCELLED.into());
+        }
+        if take_left == Some(0) {
+            taken_all = true;
+            break;
         }
         let chunk = match rx.recv_timeout(RECV_TIMEOUT) {
             Ok(c) => c,
@@ -500,7 +549,12 @@ pub(crate) fn run(
             pending.drain(..drop_frames as usize * frame_bytes);
             skip_left -= drop_frames;
         }
-        let usable = pending.len() / frame_bytes * frame_bytes;
+        let mut frames = (pending.len() / frame_bytes) as u64;
+        if let Some(left) = take_left.as_mut() {
+            frames = frames.min(*left);
+            *left -= frames;
+        }
+        let usable = frames as usize * frame_bytes;
         if usable == 0 {
             continue;
         }
@@ -524,7 +578,11 @@ pub(crate) fn run(
             pace_wait(t0, writer.pos, p.rate, f, cancel);
         }
     }
+    // Before the wait, so that a decoder with more to say is not blocked on a full channel.
     drop(rx);
+    if taken_all {
+        decoder.handle.cancel();
+    }
 
     let status = decoder
         .wait()
@@ -533,7 +591,8 @@ pub(crate) fn run(
         abort(&mut encoder, &mut writer);
         return Err(CANCELLED.into());
     }
-    if !status.success() {
+    // A decoder that was stopped on purpose has no say.
+    if !taken_all && !status.success() {
         abort(&mut encoder, &mut writer);
         return Err(with_reason(
             format!("Cannot decode {}", label(&p.source)),

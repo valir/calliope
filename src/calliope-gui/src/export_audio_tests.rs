@@ -1,4 +1,5 @@
 use super::*;
+use crate::metronome::count_in_plan as players_count_in;
 use crate::tempo_map::{SectionMeta, Segment};
 use std::process::Command;
 use std::time::Instant;
@@ -169,7 +170,7 @@ fn mix_ticks_blocks_equal_one_block_and_leave_the_rest_alone() {
         .map(|i| ((i % 97) as f32 - 48.0) / 400.0)
         .collect();
     let mut one = src.clone();
-    let c1 = mix_ticks(&mut one, 2, 0, &plan, &click);
+    let c1 = mix_ticks(&mut one, 2, 0, &plan.ticks, &click);
     // Uneven blocks, some boundaries inside a click.
     let mut many = src.clone();
     let mut pos = 0usize;
@@ -183,7 +184,7 @@ fn mix_ticks_blocks_equal_one_block_and_leave_the_rest_alone() {
             &mut many[pos * 2..(pos + n) * 2],
             2,
             pos as u64,
-            &plan,
+            &plan.ticks,
             &click,
         );
         pos += n;
@@ -220,14 +221,14 @@ fn mix_ticks_clamps_and_counts() {
     };
     let click = vec![0.5f32; 4];
     let mut b = vec![0.9f32; 20]; // 10 mono frames
-    let n = mix_ticks(&mut b, 1, 0, &plan, &click);
+    let n = mix_ticks(&mut b, 1, 0, &plan.ticks, &click);
     assert_eq!(n, 4);
     assert_eq!(&b[..2], &[0.9, 0.9]);
     assert_eq!(&b[2..6], &[1.0, 1.0, 1.0, 1.0]);
     assert_eq!(b[6], 0.9);
     let mut neg = vec![-0.9f32; 10];
     let click = vec![-0.5f32; 4];
-    assert_eq!(mix_ticks(&mut neg, 1, 0, &plan, &click), 4);
+    assert_eq!(mix_ticks(&mut neg, 1, 0, &plan.ticks, &click), 4);
     assert_eq!(neg[3], -1.0);
 }
 
@@ -319,7 +320,7 @@ fn pipeline(src: &Path, rate: u32, ch: u32, plan: CountInPlan, part: &Path) -> P
         source: src.to_path_buf(),
         rate,
         channels: ch,
-        plan,
+        layout: Layout::from(&plan),
         part: part.to_path_buf(),
         pace: None,
     }
@@ -376,7 +377,7 @@ fn expected(src: &Path, plan: &CountInPlan) -> Vec<f32> {
     let mut e = vec![0.0f32; plan.lead_frames as usize * 2];
     e.extend(reference(src, 44100, 2));
     let click = Click::new(44100).samples().to_vec();
-    mix_ticks(&mut e, 2, 0, plan, &click);
+    mix_ticks(&mut e, 2, 0, &plan.ticks, &click);
     e
 }
 
@@ -407,7 +408,7 @@ fn long_intro_ticks_fall_in_silence() {
     assert_eq!(stats.frames, 211680 + 264600);
     let click = Click::new(44100).samples().to_vec();
     let mut want = vec![0.0f32; 343980 * 2];
-    mix_ticks(&mut want, 2, 0, &plan, &click);
+    mix_ticks(&mut want, 2, 0, &plan.ticks, &click);
     assert!(
         got[..343980 * 2] == want[..],
         "silence + exactly the six ticks until the first beat"
@@ -673,7 +674,7 @@ fn set_first_beat_wav_drops_the_noisy_lead_in() {
     let lead = plan.lead_frames as usize;
     let click = Click::new(44100).samples().to_vec();
     let mut want_lead = vec![0.0f32; lead * 2];
-    mix_ticks(&mut want_lead, 2, 0, &plan, &click);
+    mix_ticks(&mut want_lead, 2, 0, &plan.ticks, &click);
     assert!(
         got[..lead * 2] == want_lead[..],
         "lead is silence plus ticks"
@@ -684,4 +685,147 @@ fn set_first_beat_wav_drops_the_noisy_lead_in() {
         got[lead * 2..] == src_pcm[52920 * 2..],
         "audio from the first beat, bit-exact"
     );
+}
+
+// ---- a loop's layout ----
+
+/// Runs a loop's layout to a WAV in `dir`; returns the stats and the samples.
+fn render_cut(p: &Pipeline, cancel: &AtomicBool) -> Result<(RunStats, Vec<f32>), String> {
+    let w = WavWriter::create(&p.part, p.rate).unwrap();
+    let stats = run(p, Output::Wav(w), cancel, &mut no_progress())?;
+    let samples = std::fs::read(&p.part).unwrap()[44..]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    Ok((stats, samples))
+}
+
+fn cut_pipeline(src: &Path, cut: &LoopCut, dir: &Path) -> Pipeline {
+    let none = count_in_plan(&map(0.0, 120.0), 44100, false).unwrap();
+    let mut p = pipeline(src, 44100, 2, none, &dir.join("cut.wav"));
+    p.layout = Layout::from(cut);
+    p
+}
+
+#[test]
+fn a_cut_is_the_same_slice_of_the_source() {
+    let cut = LoopCut {
+        from: 11_032,
+        frames: 44_113,
+        count_in: None,
+    };
+    for (n, file) in [
+        (401, "backings/backing.flac"),
+        (403, "backing.mp3"),
+        (405, "backing.flac"),
+    ] {
+        let (_d, dir) = fixture(n);
+        let src = dir.join(file);
+        let out = tempfile::tempdir().unwrap();
+        let p = cut_pipeline(&src, &cut, out.path());
+        let (stats, got) = render_cut(&p, &AtomicBool::new(false)).unwrap();
+        assert_eq!(stats.frames, cut.frames, "{n}");
+        let all = reference(&src, 44100, 2);
+        let from = cut.from as usize * 2;
+        assert!(
+            got == all[from..from + cut.frames as usize * 2],
+            "{n}: samples differ"
+        );
+    }
+}
+
+#[test]
+fn a_cut_with_a_count_in_has_the_clicks_before_the_slice() {
+    let count_in = players_count_in(120.0, 44100);
+    let cut = LoopCut {
+        from: 22_050,
+        frames: 44_100,
+        count_in: Some(count_in),
+    };
+    let (_d, dir) = fixture(401);
+    let src = dir.join("backings/backing.flac");
+    let out = tempfile::tempdir().unwrap();
+    let p = cut_pipeline(&src, &cut, out.path());
+    let (stats, got) = render_cut(&p, &AtomicBool::new(false)).unwrap();
+    let lead = count_in.start as usize * 2;
+    assert_eq!(stats.frames, count_in.start + cut.frames);
+    let mut clicks = vec![0.0f32; lead];
+    let click = Click::new(44100).samples().to_vec();
+    mix_ticks(&mut clicks, 2, 0, &count_in.clicks, &click);
+    assert!(got[..lead] == clicks[..], "lead is the six clicks only");
+    let all = reference(&src, 44100, 2);
+    assert!(got[lead..] == all[22_050 * 2..66_150 * 2]);
+}
+
+#[test]
+fn a_take_longer_than_the_source_returns_what_exists() {
+    let (_d, dir) = fixture(401);
+    let src = dir.join("backings/backing.flac");
+    let cut = LoopCut {
+        from: 44_100,
+        frames: 100 * 44_100,
+        count_in: None,
+    };
+    let out = tempfile::tempdir().unwrap();
+    let p = cut_pipeline(&src, &cut, out.path());
+    let (stats, got) = render_cut(&p, &AtomicBool::new(false)).unwrap();
+    let all = reference(&src, 44100, 2);
+    assert!(got == all[44_100 * 2..]);
+    assert_eq!(stats.frames, (all.len() / 2) as u64 - 44_100);
+}
+
+/// A decoder that never ends, and the file it writes its pid to.
+fn endless_decoder(dir: &Path) -> (PathBuf, PathBuf) {
+    let pidfile = dir.join("pid");
+    let body = format!("echo $$ > {}\nexec cat /dev/zero", pidfile.display());
+    (script(dir, "endless", &body), pidfile)
+}
+
+fn pid_in(file: &Path) -> u32 {
+    std::fs::read_to_string(file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn the_decoder_is_stopped_once_the_take_is_reached() {
+    let d = tempfile::tempdir().unwrap();
+    let (fake, pidfile) = endless_decoder(d.path());
+    let cut = LoopCut {
+        from: 1000,
+        frames: 100_000,
+        count_in: None,
+    };
+    let mut p = cut_pipeline(Path::new("/x/song.flac"), &cut, d.path());
+    p.ffmpeg = fake;
+    let t0 = Instant::now();
+    let (stats, got) = render_cut(&p, &AtomicBool::new(false)).unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+    assert_eq!((stats.frames, got.len()), (100_000, 200_000));
+    assert!(!alive(pid_in(&pidfile)));
+}
+
+#[test]
+fn a_cancel_while_frames_are_being_dropped() {
+    let d = tempfile::tempdir().unwrap();
+    let (fake, pidfile) = endless_decoder(d.path());
+    let cut = LoopCut {
+        from: u64::MAX,
+        frames: 1,
+        count_in: None,
+    };
+    let mut p = cut_pipeline(Path::new("/x/song.flac"), &cut, d.path());
+    p.ffmpeg = fake;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c2 = cancel.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        c2.store(true, Ordering::SeqCst);
+    });
+    let e = render_cut(&p, &cancel).unwrap_err();
+    t.join().unwrap();
+    assert_eq!(e, CANCELLED);
+    assert!(!alive(pid_in(&pidfile)));
 }
