@@ -436,6 +436,8 @@ pub fn record_finished(lock: &dyn RepoLock, root: &Path, f: &Finished, at: &str)
         };
         let mut errors: Vec<String> = Vec::new();
         let entry = match (f.kind, f.memory, f.path.to_str()) {
+            // Nothing is recorded for a loop on the Tascam.
+            (ExportKind::Tascam, ..) => None,
             (ExportKind::Rc5, Some(memory), _) => Some(ExportEntry::Rc5 { memory }),
             (ExportKind::Rc5, None, _) => None,
             (ExportKind::Rc500, Some(memory), _) => {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::export_rules::export_source;
+use crate::loop_cut::LoopCut;
 use crate::metronome::Click;
 use crate::repository::Repository;
 use crate::tempo_map::{SectionMeta, Segment};
@@ -872,4 +873,282 @@ fn require_checks_tools_and_encoders() {
         .require(ExportKind::Ogg)
         .unwrap_err()
         .contains("Ogg Vorbis encoder (libvorbis)"));
+}
+
+// ---- the Tascam (gui-loop-export-tascam) ----
+
+const LOOP_NAME: &str = "Stem Mix - The Example Band - loop 2.wav";
+
+impl Rig {
+    /// A drive with a `MUSIC` folder and a recording of its own.
+    fn tascam(&self, name: &str) -> PathBuf {
+        let b = self.dest.join(name);
+        std::fs::create_dir_all(b.join("MUSIC")).unwrap();
+        std::fs::write(b.join("MUSIC/TASCAM_0001.wav"), b"recorded").unwrap();
+        b
+    }
+
+    /// Loop 2 of track 401 (its mix, 4 s long), from 0.25 s on.
+    fn take(&self, frames: u64, count_in: bool) -> LoopTake {
+        let r = Repository::new(&self.repo);
+        let t = r.load_record(&Self::id(401)).unwrap();
+        let file = r
+            .tracks_dir()
+            .join(&t.id)
+            .join(export_source(&t).unwrap().file);
+        LoopTake {
+            id: t.id,
+            number: 2,
+            source: "mix".into(),
+            file,
+            cut: LoopCut {
+                from: 11025,
+                frames,
+                count_in: count_in.then(|| crate::metronome::count_in_plan(120.0, 44100)),
+            },
+        }
+    }
+
+    fn plan_loop(&self, take: LoopTake, chosen: &Path) -> Result<ExportPlan, String> {
+        let r = Repository::new(&self.repo);
+        let t = r.load_record(&take.id).unwrap();
+        self.state.plan_loop(LoopPlanInput {
+            track_dir: r.tracks_dir().join(&t.id),
+            track: &t,
+            take,
+            chosen,
+            repo_root: &self.repo,
+        })
+    }
+
+    /// As the command does it: no tempo map, no slow count-in.
+    fn start_loop(
+        &self,
+        token: &str,
+        overwrite: bool,
+    ) -> (Result<ExportSnapshot, String>, Events, Arc<AtomicUsize>) {
+        self.start(token, overwrite, &TempoMap::default())
+    }
+
+    fn run_loop(&self, take: LoopTake, base: &Path) -> ExportSnapshot {
+        let plan = self.plan_loop(take, base).unwrap();
+        self.start_loop(&plan.token, plan.exists).0.unwrap();
+        wait_terminal(&self.state)
+    }
+}
+
+#[test]
+fn tascam_writes_the_loop_file() {
+    let rig = Rig::new();
+    let base = rig.tascam("drive");
+    let before = snapshot(&base);
+    let target = base.join("MUSIC/practice").join(LOOP_NAME);
+    let plan = rig.plan_loop(rig.take(88200, false), &base).unwrap();
+    assert_eq!(plan.path, target.display().to_string());
+    assert_eq!(plan.base, base.to_string_lossy());
+    assert!(!plan.exists);
+    assert!(snapshot(&base) == before, "a plan creates nothing");
+    let (r, _, done) = rig.start_loop(&plan.token, false);
+    assert_eq!(r.unwrap().target, ExportKind::Tascam);
+    let s = wait_terminal(&rig.state);
+    assert_eq!(s.phase, ExportPhase::Done, "{s:?}");
+    assert_eq!(done.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *rig.finished.lock().unwrap(),
+        vec![Finished {
+            id: Rig::id(401),
+            kind: ExportKind::Tascam,
+            memory: None,
+            track: None,
+            path: target.clone()
+        }]
+    );
+    let (head, plain) = wav_samples(&target);
+    assert_eq!(u16::from_le_bytes([head[20], head[21]]), 3);
+    assert_eq!(u32::from_le_bytes(head[24..28].try_into().unwrap()), 44100);
+    assert_eq!(plain.len(), 88200 * 2);
+    let mut after = snapshot(&base);
+    assert!(after.remove("MUSIC/practice").is_some());
+    assert!(after
+        .remove(&format!("MUSIC/practice/{LOOP_NAME}"))
+        .is_some());
+    assert!(after == before, "other files changed");
+    assert_eq!(rig.state.quick_dir(ExportKind::Rc5), None);
+    assert_eq!(rig.state.quick_dir(ExportKind::Rc500), None);
+
+    // The target exists now: only `overwrite` replaces it, here with a count-in in front.
+    let bytes = std::fs::read(&target).unwrap();
+    let plan = rig.plan_loop(rig.take(88200, true), &base).unwrap();
+    assert!(plan.exists);
+    let (r, _, _) = rig.start_loop(&plan.token, false);
+    assert!(r.unwrap_err().ends_with("already exists"));
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    assert_eq!(
+        rig.run_loop(rig.take(88200, true), &base).phase,
+        ExportPhase::Done
+    );
+    let (_, counted) = wav_samples(&target);
+    assert_eq!(counted.len(), (88200 + 88200) * 2);
+    assert_eq!(&counted[88200 * 2..], &plain[..]);
+    assert!(parts(&base).is_empty());
+    rig.assert_repo_untouched();
+}
+
+#[test]
+fn tascam_cancel_and_failure_leave_the_drive_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let paced = Rig {
+        state: ExportState::new(Box::new(real_tools)).with_pace(5.0),
+        ..Rig::new()
+    };
+    let fake = paced.dest.join("ffmpeg-fake");
+    std::fs::write(&fake, "#!/bin/sh\necho 'bad data' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let failing = Rig {
+        state: ExportState::new(Box::new(move || Tools {
+            ffmpeg: Some(fake.clone()),
+            ..real_tools()
+        })),
+        ..Rig::new()
+    };
+    // Without `practice` (the job makes it) and with another case of it (used and kept).
+    for (name, existing) in [("fresh", None), ("kept", Some("MUSIC/PRACTICE"))] {
+        for (rig, cancel) in [(&paced, true), (&failing, false)] {
+            let base = rig.tascam(&format!("{name}-{cancel}"));
+            if let Some(dir) = existing {
+                std::fs::create_dir(base.join(dir)).unwrap();
+                std::fs::write(base.join(dir).join("old.wav"), b"old").unwrap();
+            }
+            let before = snapshot(&base);
+            let folder = base.join(existing.unwrap_or("MUSIC/practice"));
+            let plan = rig.plan_loop(rig.take(88200, false), &base).unwrap();
+            assert_eq!(plan.path, folder.join(LOOP_NAME).display().to_string());
+            let (r, ev, done) = rig.start_loop(&plan.token, false);
+            let job = r.unwrap().job;
+            if cancel {
+                wait_event(&ev);
+                assert_eq!(parts(&folder).len(), 1);
+                rig.state.cancel(&job);
+                assert_eq!(wait_terminal(&rig.state).phase, ExportPhase::Cancelled);
+            } else {
+                let s = wait_terminal(&rig.state);
+                assert_eq!(s.phase, ExportPhase::Failed);
+                assert!(s.message.unwrap().ends_with(": bad data"));
+            }
+            assert_eq!(done.load(Ordering::SeqCst), 0);
+            assert!(snapshot(&base) == before, "{name} cancel={cancel}");
+        }
+    }
+
+    // A source that ends before the loop does; up to 100 ms short is accepted.
+    let rig = Rig::new();
+    let base = rig.tascam("short");
+    let before = snapshot(&base);
+    let past_end = 176_400 - 11_025 + 4410;
+    let s = rig.run_loop(rig.take(past_end + 1, false), &base);
+    assert_eq!(s.phase, ExportPhase::Failed);
+    let file = rig.take(1, false).file;
+    assert_eq!(
+        s.message,
+        Some(format!(
+            "{} ended before the end of the loop",
+            file.file_name().unwrap().to_string_lossy()
+        ))
+    );
+    assert!(snapshot(&base) == before);
+    let s = rig.run_loop(rig.take(past_end, false), &base);
+    assert_eq!(s.phase, ExportPhase::Done, "{s:?}");
+    rig.assert_repo_untouched();
+}
+
+#[test]
+fn check_tascam_base_reasons_and_refused_plans() {
+    let rig = Rig::new();
+    let reason = |b: &Path| check_tascam_base(b, &rig.repo).unwrap_err().0;
+    assert_eq!(reason(&rig.dest.join("missing")), "not-folder");
+    let bare = rig.dest.join("bare");
+    std::fs::create_dir_all(bare.join("music")).unwrap();
+    assert_eq!(
+        check_tascam_base(&bare, &rig.repo).unwrap_err(),
+        (
+            "no-music",
+            format!(
+                "No MUSIC folder (all capitals) in {}: is the Tascam mounted?",
+                bare.display()
+            )
+        )
+    );
+    let ok = rig.tascam("ok");
+    assert!(check_tascam_base(&ok, &rig.repo).is_ok());
+
+    let inside = rig.repo.join("inside");
+    std::fs::create_dir_all(inside.join("MUSIC")).unwrap();
+    assert_eq!(reason(&inside), "inside-repo");
+    std::fs::remove_dir_all(&inside).unwrap();
+    // Outside `dest`: the snapshots below do not follow links.
+    let linked = rig._tmp.path().join("linked");
+    std::fs::create_dir_all(linked.join("MUSIC")).unwrap();
+    std::os::unix::fs::symlink(&rig.repo, linked.join("MUSIC/practice")).unwrap();
+    assert_eq!(reason(&linked), "inside-repo");
+
+    let a_file = rig.tascam("a-file");
+    std::fs::write(a_file.join("MUSIC/practice"), b"x").unwrap();
+    let a_folder = rig.tascam("a-folder");
+    std::fs::create_dir_all(a_folder.join("MUSIC/practice").join(LOOP_NAME)).unwrap();
+    for (base, end) in [
+        (&bare, "is the Tascam mounted?"),
+        (&linked, "Cannot export into the repository folder"),
+        (&a_file, "practice is not a folder"),
+        (&a_folder, "loop 2.wav is a folder"),
+    ] {
+        let before = snapshot(&rig.dest);
+        let e = rig.plan_loop(rig.take(88200, false), base).unwrap_err();
+        assert!(e.ends_with(end), "{e}");
+        assert!(snapshot(&rig.dest) == before);
+    }
+    rig.assert_repo_untouched();
+}
+
+#[test]
+fn tascam_shares_the_one_slot_and_is_checked_again_at_start() {
+    let rig = Rig {
+        state: ExportState::new(Box::new(real_tools)).with_pace(5.0),
+        ..Rig::new()
+    };
+    let rc5 = rig.rc5("rc5");
+    let base = rig.tascam("drive");
+    // An RC-5 job blocks the loop, and the other way round.
+    let old = rig.plan_loop(rig.take(88200, false), &base).unwrap();
+    rig.plan(401, ExportKind::Rc5, Some(1), &rc5).unwrap();
+    assert_eq!(
+        rig.start_loop(&old.token, false).0.unwrap_err(),
+        STALE_MESSAGE
+    );
+    // The refused start dropped the pending plan.
+    let plan = rig.plan(401, ExportKind::Rc5, Some(1), &rc5).unwrap();
+    let (r, _, _) = rig.start(&plan.token, false, &rig.tempo(401));
+    let job = r.unwrap().job;
+    assert_eq!(
+        rig.plan_loop(rig.take(88200, false), &base).unwrap_err(),
+        BUSY_MESSAGE
+    );
+    rig.state.cancel(&job);
+    wait_terminal(&rig.state);
+    let plan = rig.plan_loop(rig.take(88200, false), &base).unwrap();
+    let (r, _, _) = rig.start_loop(&plan.token, false);
+    let job = r.unwrap().job;
+    assert_eq!(
+        rig.plan(401, ExportKind::Rc5, Some(1), &rc5).unwrap_err(),
+        BUSY_MESSAGE
+    );
+    rig.state.cancel(&job);
+    wait_terminal(&rig.state);
+
+    // The drive lost `MUSIC` between plan and start: it is not made again.
+    let plan = rig.plan_loop(rig.take(88200, false), &base).unwrap();
+    std::fs::remove_dir_all(base.join("MUSIC")).unwrap();
+    let (r, _, _) = rig.start_loop(&plan.token, false);
+    assert!(r.unwrap_err().starts_with("No MUSIC folder"));
+    assert!(snapshot(&base).is_empty());
+    rig.assert_repo_untouched();
 }

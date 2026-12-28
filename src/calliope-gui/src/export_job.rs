@@ -1,6 +1,6 @@
 //! The export job (plan section 2.6): one export at a time on its own thread. `plan` checks the
-//! destination and makes a single-use token; `start` re-checks, creates the missing RC-5 folders
-//! and the part file, and runs `export_audio::run`; the part file is renamed to the target at the
+//! destination and makes a single-use token; `start` re-checks, creates the missing RC-5 or Tascam
+//! folders and the part file, and runs `export_audio::run`; the part file is renamed to the target at the
 //! end, so a cancel or a failure leaves nothing behind. No Tauri.
 
 use std::fs::{File, OpenOptions};
@@ -14,10 +14,11 @@ use calliope_lib::process;
 use serde::{Deserialize, Serialize};
 
 use crate::backing_render::Throttle;
-use crate::export_audio::{self, count_in_plan, CountInPlan, Layout, Output, Pipeline, CANCELLED};
+use crate::export_audio::{self, count_in_plan, Layout, Output, Pipeline, CANCELLED};
 pub use crate::export_rules::ExportKind;
 use crate::export_rules::{self, has_encoder, StreamInfo, NO_TEMPO_REASON};
 use crate::fsutil::sync_dir;
+use crate::loop_cut::{LoopTake, EXPORT_RATE};
 use crate::repository::{inside_root, TrackRecord};
 use crate::tempo_map::TempoMap;
 use crate::tools::Tools;
@@ -170,6 +171,16 @@ pub struct PlanInput<'a> {
     pub tempo: &'a TempoMap,
 }
 
+/// What a loop export is planned from. Everything about the loop is in `take`, read once.
+pub struct LoopPlanInput<'a> {
+    pub track: &'a TrackRecord,
+    pub take: LoopTake,
+    /// The Tascam drive: the folder that holds `MUSIC`.
+    pub chosen: &'a Path,
+    pub repo_root: &'a Path,
+    pub track_dir: PathBuf,
+}
+
 /// A checked destination waiting for `start`.
 struct Planned {
     token: String,
@@ -186,7 +197,10 @@ struct Planned {
     target: PathBuf,
     rate: u32,
     channels: u32,
+    /// Of the whole source; not used with a `take`.
     duration_s: f64,
+    /// The loop (Tascam only).
+    take: Option<LoopTake>,
 }
 
 struct Job {
@@ -340,6 +354,44 @@ pub fn check_looper_base(
     Ok(())
 }
 
+/// The checks of the Tascam drive, in order: it is a folder, it holds `MUSIC` (exactly), and
+/// neither it nor the folder the loops go to is inside the repository. `Err((reason, message))`.
+pub fn check_tascam_base(base: &Path, repo_root: &Path) -> Result<(), (&'static str, String)> {
+    if !base.is_dir() {
+        return Err((
+            "not-folder",
+            format!("{} is not an existing folder", base.display()),
+        ));
+    }
+    if !export_rules::has_music(base) {
+        return Err((
+            "no-music",
+            format!(
+                "No MUSIC folder (all capitals) in {}: is the Tascam mounted?",
+                base.display()
+            ),
+        ));
+    }
+    if inside_root(repo_root, base) || inside_root(repo_root, &export_rules::practice_dir(base)) {
+        return Err((
+            "inside-repo",
+            "Cannot export into the repository folder".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The folders an export of `kind` may have to create on the way to `target`, outermost first.
+/// `ROLAND` and `MUSIC` are never among them.
+fn created_dirs(kind: ExportKind, base: &Path, target: &Path) -> Vec<PathBuf> {
+    let parent = target.parent().map(Path::to_path_buf).unwrap_or_default();
+    match kind {
+        ExportKind::Rc5 | ExportKind::Rc500 => vec![base.join("ROLAND").join("WAVE"), parent],
+        ExportKind::Tascam => vec![parent],
+        ExportKind::Mp3 | ExportKind::Ogg => Vec::new(),
+    }
+}
+
 /// The destination checks of plan 2.5, in order. `Err((reason, message))`.
 fn check_destination(
     kind: ExportKind,
@@ -349,6 +401,8 @@ fn check_destination(
 ) -> Result<(), (&'static str, String)> {
     if kind.is_looper() {
         check_looper_base(kind, base, repo_root)?;
+    } else if kind == ExportKind::Tascam {
+        check_tascam_base(base, repo_root)?;
     } else {
         if !base.is_dir() {
             return Err((
@@ -363,15 +417,9 @@ fn check_destination(
             ));
         }
     }
-    if kind.is_looper() {
-        let dirs = [
-            base.join("ROLAND").join("WAVE"),
-            target.parent().map(Path::to_path_buf).unwrap_or_default(),
-        ];
-        for d in dirs {
-            if d.exists() && !d.is_dir() {
-                return Err(("not-folder", format!("{} is not a folder", d.display())));
-            }
+    for d in created_dirs(kind, base, target) {
+        if d.exists() && !d.is_dir() {
+            return Err(("not-folder", format!("{} is not a folder", d.display())));
         }
     }
     if target.is_dir() {
@@ -404,6 +452,8 @@ fn target_of(
             "ogg",
             &track.id,
         )),
+        // `TargetReq` has no such case: the name needs the loop's number.
+        ExportKind::Tascam => unreachable!("a loop export is planned by plan_loop"),
     }
 }
 
@@ -431,7 +481,9 @@ impl ExportState {
             return refuse(kind, "tools", TOOLS_MESSAGE);
         };
         let (name, what) = match kind {
-            ExportKind::Rc5 | ExportKind::Rc500 => return Ok((ffmpeg, ffprobe)),
+            ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::Tascam => {
+                return Ok((ffmpeg, ffprobe))
+            }
             ExportKind::Mp3 => ("libmp3lame", "MP3 encoder (libmp3lame)"),
             ExportKind::Ogg => ("libvorbis", "Ogg Vorbis encoder (libvorbis)"),
         };
@@ -466,21 +518,8 @@ impl ExportState {
             return refuse(kind, reason, msg);
         }
         let (rate, channels) = export_rules::output_format(kind, &info);
-        let mut g = lock(&self.inner);
-        if g.running() {
-            drop(g);
-            return refuse(kind, "busy", BUSY_MESSAGE);
-        }
-        g.next_token += 1;
-        let token = format!("x{}", g.next_token);
-        let plan = ExportPlan {
-            token: token.clone(),
-            path: target.display().to_string(),
-            exists: target.exists(),
-            base: p.chosen.to_string_lossy().into_owned(),
-        };
-        g.planned = Some(Planned {
-            token,
+        self.keep(Planned {
+            token: String::new(),
             id: p.track.id.clone(),
             title: p.track.title.clone(),
             tags: export_rules::tags(p.track),
@@ -495,7 +534,63 @@ impl ExportState {
             rate,
             channels,
             duration_s: info.duration_s,
-        });
+            take: None,
+        })
+    }
+
+    /// As `plan`, for one loop to the Tascam. No tempo check and no `ffprobe` run: the range and
+    /// the count-in are in `take`.
+    pub fn plan_loop(&self, p: LoopPlanInput) -> Result<ExportPlan, String> {
+        let kind = ExportKind::Tascam;
+        if lock(&self.inner).running() {
+            return refuse(kind, "busy", BUSY_MESSAGE);
+        }
+        self.require_tools(kind)?;
+        let target = export_rules::practice_dir(p.chosen).join(export_rules::tascam_file_name(
+            &p.track.title,
+            &p.track.band,
+            p.take.number,
+            &p.track.id,
+        ));
+        if let Err((reason, msg)) = check_destination(kind, p.chosen, p.repo_root, &target) {
+            return refuse(kind, reason, msg);
+        }
+        self.keep(Planned {
+            token: String::new(),
+            id: p.track.id.clone(),
+            title: p.track.title.clone(),
+            tags: Vec::new(),
+            track_dir: p.track_dir,
+            source: p.take.file.clone(),
+            kind,
+            memory: None,
+            track: None,
+            base: p.chosen.to_path_buf(),
+            repo_root: p.repo_root.to_path_buf(),
+            target,
+            rate: EXPORT_RATE,
+            channels: 2,
+            duration_s: 0.0,
+            take: Some(p.take),
+        })
+    }
+
+    /// Gives `planned` its token and stores it in place of an older plan.
+    fn keep(&self, mut planned: Planned) -> Result<ExportPlan, String> {
+        let mut g = lock(&self.inner);
+        if g.running() {
+            drop(g);
+            return refuse(planned.kind, "busy", BUSY_MESSAGE);
+        }
+        g.next_token += 1;
+        planned.token = format!("x{}", g.next_token);
+        let plan = ExportPlan {
+            token: planned.token.clone(),
+            path: planned.target.display().to_string(),
+            exists: planned.target.exists(),
+            base: planned.base.to_string_lossy().into_owned(),
+        };
+        g.planned = Some(planned);
         Ok(plan)
     }
 
@@ -558,7 +653,8 @@ impl ExportState {
     }
 
     /// Starts the planned export. `overwrite` must be true when the target exists. `tempo` is the
-    /// map as it is now: the count-in is computed again from it.
+    /// map as it is now: the count-in is computed again from it. A loop export keeps what it was
+    /// planned with and ignores `tempo` and `slow`.
     pub fn start(
         &self,
         token: &str,
@@ -579,9 +675,16 @@ impl ExportState {
             drop(g);
             return refuse(kind, "busy", BUSY_MESSAGE);
         }
-        let Some(count_in) = count_in_plan(tempo, pl.rate, slow) else {
-            drop(g);
-            return refuse(kind, "no-tempo", NO_TEMPO_REASON);
+        // `None` for a loop: its layout comes from the cut.
+        let count_in = match pl.take {
+            Some(_) => None,
+            None => match count_in_plan(tempo, pl.rate, slow) {
+                Some(c) => Some(c),
+                None => {
+                    drop(g);
+                    return refuse(kind, "no-tempo", NO_TEMPO_REASON);
+                }
+            },
         };
         let ffmpeg = match (self.tools)().ffmpeg {
             Some(f) => f,
@@ -611,21 +714,13 @@ impl ExportState {
             eprintln!("calliope: export failed job=none message={msg}");
             msg
         };
-        if kind.is_looper() {
-            let wave = pl.base.join("ROLAND").join("WAVE");
-            let mem = pl
-                .target
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| wave.clone());
-            for d in [wave, mem] {
-                if !d.exists() {
-                    if let Err(e) = std::fs::create_dir(&d) {
-                        let parent = d.parent().unwrap_or(&d).to_path_buf();
-                        return Err(fail(&created, &parent, e));
-                    }
-                    created.push(d);
+        for d in created_dirs(kind, &pl.base, &pl.target) {
+            if !d.exists() {
+                if let Err(e) = std::fs::create_dir(&d) {
+                    let parent = d.parent().unwrap_or(&d).to_path_buf();
+                    return Err(fail(&created, &parent, e));
                 }
+                created.push(d);
             }
         }
         let dir = pl
@@ -659,20 +754,42 @@ impl ExportState {
             clipped: 0,
             info_error: None,
         };
-        eprintln!(
-            "calliope: export start job={job_id} id={} target={} path={} rate={} channels={} count_in={} slow={} first_beat_ms={} silence_frames={} lead_frames={} skip_frames={} overwrite={overwrite}",
-            pl.id,
-            kind.as_str(),
-            pl.target.display(),
-            pl.rate,
-            pl.channels,
-            count_in.bpm,
-            count_in.slow,
-            tempo.segments[0].start_ms,
-            count_in.silence_frames,
-            count_in.lead_frames,
-            count_in.skip_frames,
-        );
+        let layout = match (&pl.take, &count_in) {
+            (Some(t), _) => {
+                let layout = Layout::from(&t.cut);
+                eprintln!(
+                    "calliope: export start job={job_id} id={} target={} path={} source={} loop={} from={} frames={} lead_frames={} count_in={} overwrite={overwrite}",
+                    pl.id,
+                    kind.as_str(),
+                    pl.target.display(),
+                    t.source,
+                    t.number,
+                    t.cut.from,
+                    t.cut.frames,
+                    layout.lead_frames,
+                    t.cut.count_in.is_some(),
+                );
+                layout
+            }
+            (None, Some(count_in)) => {
+                eprintln!(
+                    "calliope: export start job={job_id} id={} target={} path={} rate={} channels={} count_in={} slow={} first_beat_ms={} silence_frames={} lead_frames={} skip_frames={} overwrite={overwrite}",
+                    pl.id,
+                    kind.as_str(),
+                    pl.target.display(),
+                    pl.rate,
+                    pl.channels,
+                    count_in.bpm,
+                    count_in.slow,
+                    tempo.segments[0].start_ms,
+                    count_in.silence_frames,
+                    count_in.lead_frames,
+                    count_in.skip_frames,
+                );
+                Layout::from(count_in)
+            }
+            (None, None) => unreachable!("refused above"),
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
             inner: self.inner.clone(),
@@ -680,7 +797,7 @@ impl ExportState {
             cancel: cancel.clone(),
             ffmpeg,
             pl,
-            count_in,
+            layout,
             created,
             part,
             file,
@@ -755,7 +872,7 @@ struct Work {
     cancel: Arc<AtomicBool>,
     ffmpeg: PathBuf,
     pl: Planned,
-    count_in: CountInPlan,
+    layout: Layout,
     created: Vec<PathBuf>,
     part: PathBuf,
     file: File,
@@ -855,30 +972,37 @@ impl Work {
             source: pl.source.clone(),
             rate: pl.rate,
             channels: pl.channels,
-            layout: Layout::from(&self.count_in),
+            layout: self.layout.clone(),
             part: self.part.clone(),
             pace: self.pace,
         };
         let part = self.part.display().to_string();
-        let output = match pl.kind {
-            ExportKind::Rc5 | ExportKind::Rc500 => {
-                let f = self
-                    .file
-                    .try_clone()
-                    .map_err(|e| format!("Cannot write {part}: {e}"))?;
-                Output::Wav(
-                    WavWriter::from_file(f, pl.rate)
-                        .map_err(|e| format!("Cannot write {part}: {e}"))?,
-                )
-            }
-            kind => Output::Encode {
+        let output = if pl.kind.writes_wav() {
+            let f = self
+                .file
+                .try_clone()
+                .map_err(|e| format!("Cannot write {part}: {e}"))?;
+            Output::Wav(
+                WavWriter::from_file(f, pl.rate)
+                    .map_err(|e| format!("Cannot write {part}: {e}"))?,
+            )
+        } else {
+            Output::Encode {
                 ffmpeg: self.ffmpeg.clone(),
-                args: export_audio::encoder_args(kind, pl.rate, pl.channels, &pl.tags, &self.part),
-            },
+                args: export_audio::encoder_args(
+                    pl.kind,
+                    pl.rate,
+                    pl.channels,
+                    &pl.tags,
+                    &self.part,
+                ),
+            }
         };
-        let expected = (self.count_in.lead_frames
-            + (pl.duration_s * f64::from(pl.rate)).round() as u64)
-            .saturating_sub(self.count_in.skip_frames);
+        let expected = match self.layout.take_frames {
+            Some(take) => self.layout.lead_frames + take,
+            None => (self.layout.lead_frames + (pl.duration_s * f64::from(pl.rate)).round() as u64)
+                .saturating_sub(self.layout.skip_frames),
+        };
         let mut throttle = Throttle::new(PROGRESS_INTERVAL);
         let stats = export_audio::run(&pipeline, output, &self.cancel, &mut |frames| {
             let p = (frames as f64 / expected.max(1) as f64).min(0.99) as f32;
@@ -886,9 +1010,17 @@ impl Work {
                 self.publish(|s| s.progress = p, ExportEvent::Writing { progress: p });
             }
         })?;
+        // A loop must be whole. Up to 100 ms of resampler rounding at the track's end is accepted.
+        if self.layout.take_frames.is_some() && stats.frames + u64::from(pl.rate / 10) < expected {
+            let name = pl.source.file_name().unwrap_or(pl.source.as_os_str());
+            return Err(format!(
+                "{} ended before the end of the loop",
+                name.to_string_lossy()
+            ));
+        }
 
         self.publish(|s| s.phase = ExportPhase::Finishing, ExportEvent::Finishing);
-        if !pl.kind.is_looper() {
+        if !pl.kind.writes_wav() {
             File::open(&self.part)
                 .and_then(|f| f.sync_all())
                 .map_err(|e| format!("Cannot write {part}: {e}"))?;
