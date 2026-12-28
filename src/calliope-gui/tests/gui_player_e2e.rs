@@ -2672,7 +2672,7 @@ fn loop_export_tascam() {
     let before = std::fs::read(&loop2).unwrap();
     app.skip_seen();
     at(&app, &wid, tascam);
-    app.wait_contains("export prepare target=tascam result=plan exists=true");
+    app.wait_contains("export prepare target=tascam-loop result=plan exists=true");
     ms(500);
     shot("player-tascam-question");
     app.key(&wid, "Escape");
@@ -2692,7 +2692,7 @@ fn loop_export_tascam() {
     app.skip_seen();
     at(&app, &wid, tascam);
     app.wait_contains("dialog skipped kind=export-tascam");
-    app.wait_contains("export prepare target=tascam result=plan exists=true");
+    app.wait_contains("export prepare target=tascam-loop result=plan exists=true");
     ms(500);
     app.key(&wid, "Tab Return");
     app.wait_contains("export confirm answer=yes");
@@ -2704,7 +2704,7 @@ fn loop_export_tascam() {
     app.skip_seen();
     at(&app, &wid, tascam);
     app.wait_contains("dialog start kind=export-tascam");
-    app.wait_contains("export prepare target=tascam result=cancelled");
+    app.wait_contains("export prepare target=tascam-loop result=cancelled");
     ms(500);
     assert!(before == snapshot(&drive), "the drive changed");
     assert!(!drive.join("MUSIC").exists());

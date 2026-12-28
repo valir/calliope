@@ -11,7 +11,7 @@ import type { ExportPlan, ExportSnapshot } from './ipc';
 const PATH = '/t/MUSIC/practice/T - B - loop 1.wav';
 const WRITTEN = `Written to ${PATH}. Eject the Tascam before you unplug it.`;
 const snap = (o: Partial<ExportSnapshot> = {}): ExportSnapshot => ({
-  job: 'j1', id: 't1', title: 'T', target: 'tascam', path: PATH, phase: 'writing',
+  job: 'j1', id: 't1', title: 'T', target: 'tascam-loop', path: PATH, phase: 'writing',
   progress: 0, message: null, clipped: 0, info_error: null, ...o,
 });
 const done = () => applyEvent({ phase: 'done', path: PATH, clipped: 0, root: '/r', records: [], info_error: null });

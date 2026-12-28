@@ -950,7 +950,7 @@ fn tascam_writes_the_loop_file() {
     assert!(!plan.exists);
     assert!(snapshot(&base) == before, "a plan creates nothing");
     let (r, _, done) = rig.start_loop(&plan.token, false);
-    assert_eq!(r.unwrap().target, ExportKind::Tascam);
+    assert_eq!(r.unwrap().target, ExportKind::TascamLoop);
     let s = wait_terminal(&rig.state);
     assert_eq!(s.phase, ExportPhase::Done, "{s:?}");
     assert_eq!(done.load(Ordering::SeqCst), 1);
@@ -958,7 +958,7 @@ fn tascam_writes_the_loop_file() {
         *rig.finished.lock().unwrap(),
         vec![Finished {
             id: Rig::id(401),
-            kind: ExportKind::Tascam,
+            kind: ExportKind::TascamLoop,
             memory: None,
             track: None,
             path: target.clone()

@@ -159,8 +159,19 @@ fn remembered_dir(s: &Settings, kind: ExportKind) -> Option<PathBuf> {
     match kind {
         ExportKind::Rc5 => s.rc5_dir.clone(),
         ExportKind::Rc500 => s.rc500_dir.clone(),
-        ExportKind::Tascam => s.tascam_dir.clone(),
+        ExportKind::TascamLoop => s.tascam_dir.clone(),
         ExportKind::Mp3 | ExportKind::Ogg => s.export_dir.clone(),
+    }
+}
+
+/// The `kind=` value of the `export remembered` lines: names the drive or folder, not the export
+/// (MP3 and OGG share one).
+fn dir_name(kind: ExportKind) -> &'static str {
+    match kind {
+        ExportKind::Rc5 => "rc5",
+        ExportKind::Rc500 => "rc500",
+        ExportKind::TascamLoop => "tascam",
+        ExportKind::Mp3 | ExportKind::Ogg => "file",
     }
 }
 
@@ -173,7 +184,7 @@ fn remember_dir(
     match kind {
         ExportKind::Rc5 => settings.set_rc5_dir(dir),
         ExportKind::Rc500 => settings.set_rc500_dir(dir),
-        ExportKind::Tascam => settings.set_tascam_dir(dir),
+        ExportKind::TascamLoop => settings.set_tascam_dir(dir),
         ExportKind::Mp3 | ExportKind::Ogg => settings.set_export_dir(dir),
     }
 }
@@ -337,11 +348,7 @@ pub fn do_prepare_export(
         match remember_dir(settings, kind, chosen.clone()) {
             Ok(_) => eprintln!(
                 "calliope: export remembered kind={} dir={}",
-                match kind {
-                    ExportKind::Rc5 => "rc5",
-                    ExportKind::Rc500 => "rc500",
-                    _ => "file",
-                },
+                dir_name(kind),
                 chosen.display()
             ),
             Err(e) => eprintln!("calliope: could not save settings: {e}"),
@@ -362,7 +369,7 @@ pub fn do_prepare_loop_export(
     home: Option<PathBuf>,
     id: &str,
 ) -> Result<Option<ExportPlan>, String> {
-    let kind = ExportKind::Tascam;
+    let kind = ExportKind::TascamLoop;
     if export.is_running() {
         return refused(kind, "busy", BUSY_MESSAGE);
     }
@@ -411,7 +418,7 @@ pub fn do_prepare_loop_export(
         match remember_dir(settings, kind, chosen.clone()) {
             Ok(_) => eprintln!(
                 "calliope: export remembered kind={} dir={}",
-                kind.as_str(),
+                dir_name(kind),
                 chosen.display()
             ),
             Err(e) => eprintln!("calliope: could not save settings: {e}"),
@@ -450,7 +457,7 @@ pub fn do_choose_tascam_folder(
     export: &ExportState,
     home: Option<PathBuf>,
 ) -> Result<Option<String>, String> {
-    do_choose_folder(ExportKind::Tascam, repo, settings, export, home)
+    do_choose_folder(ExportKind::TascamLoop, repo, settings, export, home)
 }
 
 fn do_choose_folder(
@@ -472,14 +479,14 @@ fn do_choose_folder(
     };
     let (dialog, title) = match kind {
         ExportKind::Rc500 => (DialogKind::ExportRc500, RC500_TITLE),
-        ExportKind::Tascam => (DialogKind::ExportTascam, TASCAM_TITLE),
+        ExportKind::TascamLoop => (DialogKind::ExportTascam, TASCAM_TITLE),
         _ => (DialogKind::ExportRc5, RC5_TITLE),
     };
     let Some(chosen) = pick(repo, dialog, title, from, start_dir) else {
         return Ok(None);
     };
     let root = repo.current_root();
-    let checked = if kind == ExportKind::Tascam {
+    let checked = if kind == ExportKind::TascamLoop {
         check_tascam_base(&chosen, &root)
     } else {
         check_looper_base(kind, &chosen, &root)
@@ -492,7 +499,7 @@ fn do_choose_folder(
         match remember_dir(settings, kind, chosen.clone()) {
             Ok(_) => eprintln!(
                 "calliope: export remembered kind={} dir={}",
-                kind.as_str(),
+                dir_name(kind),
                 chosen.display()
             ),
             Err(e) => eprintln!("calliope: could not save settings: {e}"),
@@ -539,7 +546,7 @@ pub fn record_finished(lock: &dyn RepoLock, root: &Path, f: &Finished, at: &str)
         let mut errors: Vec<String> = Vec::new();
         let entry = match (f.kind, f.memory, f.path.to_str()) {
             // Nothing is recorded for a loop on the Tascam.
-            (ExportKind::Tascam, ..) => None,
+            (ExportKind::TascamLoop, ..) => None,
             (ExportKind::Rc5, Some(memory), _) => Some(ExportEntry::Rc5 { memory }),
             (ExportKind::Rc5, None, _) => None,
             (ExportKind::Rc500, Some(memory), _) => {
@@ -606,7 +613,7 @@ pub fn do_start_export(
         eprintln!("calliope: export refused target=none reason=stale");
         return Err(STALE_MESSAGE.into());
     };
-    if plan.kind == ExportKind::Tascam {
+    if plan.kind == ExportKind::TascamLoop {
         let root = plan.repo_root.to_string_lossy().into_owned();
         let on_done: OnDone = Box::new(move |_| Recorded {
             root,

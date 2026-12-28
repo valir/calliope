@@ -389,7 +389,7 @@ fn created_dirs(kind: ExportKind, base: &Path, target: &Path) -> Vec<PathBuf> {
     let parent = target.parent().map(Path::to_path_buf).unwrap_or_default();
     match kind {
         ExportKind::Rc5 | ExportKind::Rc500 => vec![base.join("ROLAND").join("WAVE"), parent],
-        ExportKind::Tascam => vec![parent],
+        ExportKind::TascamLoop => vec![parent],
         ExportKind::Mp3 | ExportKind::Ogg => Vec::new(),
     }
 }
@@ -403,7 +403,7 @@ fn check_destination(
 ) -> Result<(), (&'static str, String)> {
     if kind.is_looper() {
         check_looper_base(kind, base, repo_root)?;
-    } else if kind == ExportKind::Tascam {
+    } else if kind == ExportKind::TascamLoop {
         check_tascam_base(base, repo_root)?;
     } else {
         if !base.is_dir() {
@@ -455,7 +455,7 @@ fn target_of(
             &track.id,
         )),
         // `TargetReq` has no such case: the name needs the loop's number.
-        ExportKind::Tascam => unreachable!("a loop export is planned by plan_loop"),
+        ExportKind::TascamLoop => unreachable!("a loop export is planned by plan_loop"),
     }
 }
 
@@ -483,7 +483,7 @@ impl ExportState {
             return refuse(kind, "tools", TOOLS_MESSAGE);
         };
         let (name, what) = match kind {
-            ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::Tascam => {
+            ExportKind::Rc5 | ExportKind::Rc500 | ExportKind::TascamLoop => {
                 return Ok((ffmpeg, ffprobe))
             }
             ExportKind::Mp3 => ("libmp3lame", "MP3 encoder (libmp3lame)"),
@@ -543,7 +543,7 @@ impl ExportState {
     /// As `plan`, for one loop to the Tascam. No tempo check and no `ffprobe` run: the range and
     /// the count-in are in `take`.
     pub fn plan_loop(&self, p: LoopPlanInput) -> Result<ExportPlan, String> {
-        let kind = ExportKind::Tascam;
+        let kind = ExportKind::TascamLoop;
         if lock(&self.inner).running() {
             return refuse(kind, "busy", BUSY_MESSAGE);
         }

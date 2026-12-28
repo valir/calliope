@@ -27,7 +27,7 @@ export function resetLoopExport(): void {
 export function clearLoopExport(): void {
   tx.message = '';
   tx.error = false;
-  if (ex.snap?.target === 'tascam' && !isRunning()) tx.hidden = ex.snap.job;
+  if (ex.snap?.target === 'tascam-loop' && !isRunning()) tx.hidden = ex.snap.job;
 }
 
 function show(message: string, error: boolean): void {
@@ -66,14 +66,14 @@ export async function exportLoop(edit: Promise<boolean> | null = null): Promise<
     } catch (e) {
       // An answer that arrives on another track is dropped.
       if (pl.trackId === id) show(`${FAILED}: ${e}`, true);
-      void frontendLog('export prepare target=tascam result=refused exists=false');
+      void frontendLog('export prepare target=tascam-loop result=refused exists=false');
       return;
     }
     if (!plan) {
-      void frontendLog('export prepare target=tascam result=cancelled exists=false');
+      void frontendLog('export prepare target=tascam-loop result=cancelled exists=false');
       return;
     }
-    void frontendLog(`export prepare target=tascam result=plan exists=${plan.exists}`);
+    void frontendLog(`export prepare target=tascam-loop result=plan exists=${plan.exists}`);
     if (pl.trackId !== id) return;
     if (plan.exists) tx.confirm = plan;
     else await startLoop(plan);
@@ -120,7 +120,7 @@ export async function changeTascamFolder(): Promise<void> {
 /** The Tascam job to tell about: none for another kind's job or a cleared result. */
 function job(): ExportSnapshot | null {
   const s = ex.snap;
-  return s && s.target === 'tascam' && s.job !== tx.hidden ? s : null;
+  return s && s.target === 'tascam-loop' && s.job !== tx.hidden ? s : null;
 }
 
 /** The full line for the Player's message box. */

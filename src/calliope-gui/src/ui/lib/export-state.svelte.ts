@@ -164,7 +164,7 @@ export function applyEvent(e: ExportEvent): void {
     mergeTracks(e.root, e.records ?? []);
     // Only the track the pane shows needs its info reloaded; another one is loaded when selected.
     // A Tascam export records nothing, so it changes no info and no box.
-    if (s.target !== 'tascam' && targetId === s.id) void loadInfo(s.id, true);
+    if (s.target !== 'tascam-loop' && targetId === s.id) void loadInfo(s.id, true);
     if (isLooper(s.target) && startedBase !== null && startedBase.kind === s.target) {
       setQuick(s.target, startedBase.base);
     }

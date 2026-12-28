@@ -26,7 +26,7 @@
     !info?.count_in || !info.available || running || ex.preparing || ex.confirm !== null || ex.slowSaving,
   );
   // A Tascam export runs here too (one export slot), but its result is told in the Player only.
-  const ended = $derived(ex.snap?.target === 'tascam' ? null : ex.snap);
+  const ended = $derived(ex.snap?.target === 'tascam-loop' ? null : ex.snap);
   const resultLine = $derived(
     ex.message !== '' ? `Export failed: ${ex.message}` : ex.notice !== '' ? ex.notice : resultText(ended),
   );

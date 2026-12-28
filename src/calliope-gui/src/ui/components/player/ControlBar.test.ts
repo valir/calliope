@@ -415,7 +415,7 @@ describe('loops', () => {
     const status = () => screen.getByTestId('loop-status');
     const line = () => screen.queryByTestId('loop-export-line');
     const job = (o: Partial<ExportSnapshot> = {}): ExportSnapshot => ({
-      job: 'j1', id: practice.id, title: 'T', target: 'tascam', path: PATH, phase: 'writing',
+      job: 'j1', id: practice.id, title: 'T', target: 'tascam-loop', path: PATH, phase: 'writing',
       progress: 0, message: null, clipped: 0, info_error: null, ...o,
     });
     let plan: ExportPlan;

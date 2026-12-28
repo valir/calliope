@@ -570,8 +570,8 @@ export interface ExportSnapshot {
   job: string;
   id: string;
   title: string;
-  /** 'tascam' is a Player loop export; it is not an `ExportKind`, so the Export view cannot request it. */
-  target: ExportKind | 'tascam';
+  /** 'tascam-loop' is a Player loop export; it is not an `ExportKind`, so the Export view cannot request it. */
+  target: ExportKind | 'tascam-loop';
   path: string;
   phase: ExportPhase;
   progress: number;

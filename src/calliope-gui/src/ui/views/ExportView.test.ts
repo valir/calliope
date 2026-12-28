@@ -237,7 +237,7 @@ describe('Export view', () => {
   it('a Tascam export shows its progress while it runs, but no result and no refill', async () => {
     await renderWithTrack();
     await launch({ token: 'tok', path: '/t/MUSIC/practice/a.wav', exists: false, base: '/t' });
-    ex.snap!.target = 'tascam';
+    ex.snap!.target = 'tascam-loop';
     send({ phase: 'writing', progress: 0.42 });
     await waitFor(() => expect(screen.getByTestId('export-progress').textContent)
       .toBe(`Exporting ${TRACK.title} to /out/a.mp3 · 42 %`));
