@@ -2119,3 +2119,34 @@ when one is set). The nearest beat is `TempoMap::nearest_beat_ms`, taken from `b
 on, so the snapped playhead is exactly on a click frame; the frontend only sends the clicked ms. A click while a BPM
 detection locks the waveform does nothing, as before. The Editor's waveform does not seek. Alternatives: snapping in the
 frontend from the segments (would repeat the tick and stretch rules), a separate to-start command (no behaviour of its own).
+
+### 2026-12-28: The loop export is a kind of the export job; the Player's loop rules move to `loop_cut.rs`   (feature: gui-loop-export-tascam; plan §2.1-2.3)
+The Player's "To Tascam" writes one loop as a WAV. Choice:
+- **One job, one slot:** `ExportKind::Tascam` uses the export job's token, part file + rename, folder cleanup, events and
+  cancel. Only the preparation differs (`prepare_loop_export(id)` instead of `prepare_export`). Nothing is recorded in
+  `track.json`, and it is not a "looper" kind (no memory, no quick folder).
+- **Shared loop rules:** the frame rounding, the first-beat floor and the next-beat rule are pure functions in
+  `loop_cut.rs`, called by the Player's session and by the export (at 44.1 kHz), so a file holds what the loop Play plays
+  at 100 %. With Count-In on, a loop starting between beats therefore starts at the next beat, after the Player's 4-beat
+  count-in; the Export view's lead silence and slow count-in are not used.
+- **Frozen at prepare:** range, source, count-in and loop number come from one read of the session and stay in the plan, so
+  the name and the audio agree whatever is edited before the start. (The other exports re-read the tempo at start.)
+- **Cutting:** ffmpeg decodes from the start of the file; Rust drops and counts frames, and stops the decoder. No `-ss`,
+  which is not frame-exact for compressed sources.
+
+Alternatives: writing the Player's in-memory PCM (16-bit, at the source's rate); a second job beside the export slot (two
+writers, two sets of cleanup rules).
+
+### 2026-12-28: The Tascam folder is remembered across restarts and used without a dialog; `MUSIC` is matched by listing   (feature: gui-loop-export-tascam; plan §2.4; spec requirements 5-7)
+- **The skip:** while `settings.json` `tascam_dir` still passes the folder check, exports go straight to it; otherwise the
+  dialog opens. This deliberately differs from the RC-5 / RC-500 quick folder (2026-10-28), which lasts one visit and is
+  echoed by the frontend. Here Rust decides alone and no path comes from the frontend, so the rule that folders come only
+  from Rust-opened dialogs still holds. `choose_tascam_folder` picks another folder.
+- **Exact names on FAT:** a drive check that depends on case must list the folder and compare names. `join("MUSIC").is_dir()`
+  is true for `music` on FAT. An existing `practice` in another case is used as it is.
+- **What is created:** only `MUSIC/practice`, removed again on a failure or cancel if this job created it. Never `MUSIC`.
+- **Names:** `<Title> - <Band> - loop <n>.wav` (owner, 2026-12-28), built in one function; long parts are cut before the
+  ` - loop <n>` suffix. Loop numbers follow the order in the track, so they can shift; the overwrite question covers that.
+
+Alternatives: the RC-5's per-visit skip (the spec wants no dialog after a restart); stable loop ids in the name (the owner
+chose the number shown in the Loops box).
