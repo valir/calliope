@@ -10,18 +10,23 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use calliope_gui::audio_out::ManualBackend;
 use calliope_gui::export_ipc::{
-    do_choose_rc5_folder, do_export_info, do_prepare_export, do_set_slow_count_in, do_start_export,
-    remember_memory, ExportInfo,
+    do_choose_rc5_folder, do_export_info, do_prepare_export, do_prepare_loop_export,
+    do_set_slow_count_in, do_start_export, remember_memory, ExportInfo,
 };
 use calliope_gui::export_job::{
     ExportPhase, ExportPlan, ExportSnapshot, ExportState, Sink, TargetReq,
 };
 use calliope_gui::export_rules::NO_TEMPO_REASON;
 use calliope_gui::ipc::RepoState;
-use calliope_gui::picker::ScriptedPicker;
+use calliope_gui::loop_cut::LoopTake;
+use calliope_gui::picker::{DialogKind, ScriptedPicker};
+use calliope_gui::player::{LoopAction, OpenSpec, PlayerManager, SpeedAction};
+use calliope_gui::player_source;
 use calliope_gui::repository::{Repository, SaveTrackRequest};
 use calliope_gui::settings::SettingsStore;
+use calliope_gui::speed::Training;
 use calliope_gui::tempo_store::FileTempoStore;
 use calliope_gui::tools::Tools;
 
@@ -176,6 +181,10 @@ impl Env {
             TargetReq::Rc500 { .. } => "export-rc500",
             _ => "export-audio",
         };
+        self.script_answer(kind, base);
+    }
+
+    fn script_answer(&self, kind: &str, base: &Path) {
         let old = std::fs::read_to_string(&self.answers).unwrap();
         std::fs::write(&self.answers, format!("{old}{kind} {}\n", base.display())).unwrap();
     }
@@ -758,7 +767,6 @@ fn ac_remembered_after_restart() {
     };
     prep(401, rc5("8"));
     prep(403, TargetReq::Ogg);
-    use calliope_gui::picker::DialogKind;
     assert_eq!(
         picker.starts(),
         [
@@ -3320,4 +3328,397 @@ fn ac_rc500_stale_record_in_track_json_is_harmless() {
     let b = e.rc5("b");
     assert_eq!(e.export(405, rc500("7", 2), &b).1.phase, ExportPhase::Done);
     assert_eq!(exports_of(&e, 405).rc500.unwrap().memory, 7);
+}
+
+// ==== a loop to the Tascam (specs/gui-loop-export-tascam.md) ====
+
+/// Bar 2 at 120 BPM, in frames at 44.1 kHz: where it starts and how long it is.
+const BAR2: (usize, usize) = (88200, 88200);
+
+fn loop_json(id: &str, ticks: (u32, u32), count_in: bool) -> serde_json::Value {
+    serde_json::json!({"id": id, "start": {"tick": ticks.0}, "end": {"tick": ticks.1},
+        "repeat": true, "count_in": count_in})
+}
+
+/// `player.json` of track `n`: 4/4 at 120 BPM, these loops, `current` selected.
+fn write_loops(e: &mut Env, n: u32, loops: &[serde_json::Value], current: &str) {
+    let mut j = tempo(4, 0, 120.0);
+    j["loops"] = serde_json::json!(loops);
+    j["current_loop"] = current.into();
+    write_tempo(e, n, j);
+}
+
+/// Track `n` with one loop on bar 2.
+fn bar2_loop(e: &mut Env, n: u32, count_in: bool) {
+    write_loops(e, n, &[loop_json("loop-1", (64, 128), count_in)], "loop-1");
+}
+
+fn set_text(e: &mut Env, n: u32, key: &str, value: &str) {
+    let p = track_json(e, n);
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    v[key] = value.into();
+    std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    e.before = tree(&e.repo);
+}
+
+/// `frames` frames of the file's audio from `from`, as (left, right).
+fn slice_of(file: &Path, (from, frames): (usize, usize)) -> (Vec<f32>, Vec<f32>) {
+    let (l, r) = decode(file);
+    (
+        l[from..from + frames].to_vec(),
+        r[from..from + frames].to_vec(),
+    )
+}
+
+/// The written file is a float32 stereo 44.1 kHz WAV of exactly `want`, sample for sample.
+fn assert_wav_is(file: &Path, want: &(Vec<f32>, Vec<f32>)) {
+    let (rate, l, r) = read_wav(file);
+    assert_eq!(rate, 44100);
+    assert_eq!(
+        std::fs::metadata(file).unwrap().len(),
+        44 + 8 * want.0.len() as u64
+    );
+    assert!(l == want.0, "{}: left differs", file.display());
+    assert!(r == want.1, "{}: right differs", file.display());
+}
+
+impl Env {
+    /// A folder with a `MUSIC` folder in it, like a Tascam drive.
+    fn tascam(&self, name: &str) -> PathBuf {
+        let b = self.home.join(name);
+        std::fs::create_dir_all(b.join("MUSIC")).unwrap();
+        b
+    }
+
+    fn track_dir(&self, n: u32) -> PathBuf {
+        self.repo.join("tracks").join(id(n))
+    }
+
+    /// Track `n` opened in the Player, on a fake audio output.
+    fn open_player(&self, n: u32) -> (PlayerManager, ManualBackend) {
+        let rec = Repository::new(self.repo.clone())
+            .load_record(&id(n))
+            .unwrap();
+        let backend = ManualBackend::new();
+        let mut m = PlayerManager::new(Arc::new(backend.clone()), Arc::new(|_| {}));
+        m.open(&OpenSpec {
+            id: rec.id.clone(),
+            title: rec.title.clone(),
+            dir: self.track_dir(n),
+            sources: player_source::sources(&rec),
+            ffmpeg: Some(real_ffmpeg()),
+        })
+        .unwrap();
+        (m, backend)
+    }
+
+    /// The current loop of track `n`, as the Player hands it over. The session is closed again, and
+    /// what it wrote to `player.json` is the new baseline of the repository.
+    fn take(&mut self, n: u32) -> LoopTake {
+        let (mut m, _) = self.open_player(n);
+        let take = m.loop_take(&id(n)).unwrap();
+        m.close();
+        self.before = tree(&self.repo);
+        take
+    }
+
+    /// "To Tascam" on the current loop of track `n`; `Ok(None)` = the dialog was cancelled.
+    fn prepare_loop(&mut self, n: u32) -> Result<Option<ExportPlan>, String> {
+        let take = self.take(n);
+        do_prepare_loop_export(
+            &self.st,
+            &self.settings(),
+            &self.export,
+            || Ok(take),
+            Some(self.home.clone()),
+            &id(n),
+        )
+    }
+
+    /// Prepare -> start (overwriting when the plan says the target exists) -> done. The dialog is
+    /// answered with `base` when it is not the remembered folder; a remembered folder that is still
+    /// there wins over another `base`.
+    fn export_loop(&mut self, n: u32, base: &Path) -> PathBuf {
+        if self.settings().get().tascam_dir.as_deref() != Some(base) {
+            self.script_answer("export-tascam", base);
+        }
+        let plan = self.prepare_loop(n).unwrap().expect("a plan");
+        self.start(&plan.token, plan.exists).unwrap();
+        let s = self.wait();
+        assert_eq!(s.phase, ExportPhase::Done, "{s:?}");
+        let file = PathBuf::from(plan.path);
+        assert_eq!(file.parent().unwrap(), base.join("MUSIC/practice"));
+        file
+    }
+
+    /// Calliope started again on the same repository and settings file.
+    fn restart(&mut self) {
+        self.picker = Arc::new(ScriptedPicker::new(self.answers.clone()));
+        self.st = RepoState::new(self.repo.clone(), Box::new(self.picker.clone()));
+        self.export = ExportState::new(Box::new(real_tools));
+    }
+}
+
+#[test]
+fn ac_tascam_loop_without_count_in_is_exactly_the_sources_audio() {
+    let mut e = Env::new();
+    // A 50 s noise in place of the 4 s mix, so that bars 17 to 25 (32 s to 48 s) exist.
+    let long = e.track_dir(401).join("backings/backing.flac");
+    let made = Command::new(real_ffmpeg())
+        .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("anoisesrc=r=44100:d=50:a=0.5:seed=7")
+        .args(["-ac", "2", "-sample_fmt", "s16"])
+        .arg(&long)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let drive = e.tascam("drive");
+    // (track, its source, the loop in ticks, the same range in frames)
+    let cases = [
+        (
+            401,
+            "backings/backing.flac",
+            (1024, 1536),
+            (1_411_200, 705_600),
+        ),
+        (403, "backing.mp3", (64, 128), BAR2),
+        (404, "backing.flac", (64, 128), BAR2),
+        (405, "backing.flac", (64, 128), BAR2), // 48 kHz
+    ];
+    for (n, source, ticks, range) in cases {
+        write_loops(&mut e, n, &[loop_json("loop-1", ticks, false)], "loop-1");
+        let file = e.export_loop(n, &drive);
+        assert_wav_is(&file, &slice_of(&e.track_dir(n).join(source), range));
+        e.repo_unchanged();
+    }
+    let names: Vec<String> = tree(&drive).into_keys().collect();
+    assert_eq!(names.len(), 2 + cases.len(), "{names:?}");
+    assert!(names.contains(&format!("MUSIC/practice/Stem Mix - {BAND} - loop 1.wav")));
+    assert_eq!(
+        e.picker.starts().len(),
+        1,
+        "one dialog for the four exports"
+    );
+}
+
+#[test]
+fn ac_tascam_count_in_is_the_players_and_the_audio_after_it_is_unchanged() {
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, true);
+    let drive = e.tascam("drive");
+    let file = e.export_loop(401, &drive);
+    let (_, l, r) = read_wav(&file);
+    let (ol, or) = slice_of(&e.track_dir(401).join("backings/backing.flac"), BAR2);
+    let lead = 4 * 22050;
+    assert_eq!(l.len(), lead + BAR2.1);
+    assert!(
+        l[lead..] == ol[..] && r[lead..] == or[..],
+        "the loop differs"
+    );
+    let ticks = ticks_for(0, 22050);
+    for (k, v) in l[..lead].iter().enumerate() {
+        if !ticks.iter().any(|&t| k >= t && k < t + 1400) {
+            assert_eq!(*v, 0.0, "frame {k} should be silent");
+        }
+    }
+    for &t in &ticks {
+        assert!(goertzel(&l[t..t + 1300], 1500.0) > 0.05, "no tick at {t}");
+    }
+    // What the Player sounds before the music when this loop is played.
+    let (mut m, backend) = e.open_player(401);
+    m.loop_action(&id(401), LoopAction::Play, Instant::now())
+        .unwrap();
+    let played = backend.pull(lead);
+    assert_eq!(played.len(), 2 * lead);
+    for (k, f) in played.chunks_exact(2).enumerate() {
+        assert!(
+            (f[0] - l[k]).abs() < 1e-4 && (f[1] - r[k]).abs() < 1e-4,
+            "frame {k}: the Player plays {f:?}, the file has {} {}",
+            l[k],
+            r[k]
+        );
+    }
+}
+
+#[test]
+fn ac_tascam_speed_and_training_do_not_change_the_file() {
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, true);
+    let drive = e.tascam("drive");
+    let file = e.export_loop(401, &drive);
+    let plain = std::fs::read(file).unwrap();
+
+    let training = Training {
+        on: true,
+        ..Training::default()
+    };
+    let (mut m, _) = e.open_player(401);
+    m.speed(&id(401), SpeedAction::Set(70), Instant::now())
+        .unwrap();
+    m.loop_action(&id(401), LoopAction::Training(training), Instant::now())
+        .unwrap();
+    m.close();
+    let (m, _) = e.open_player(401);
+    let s = m.snapshot(&id(401)).unwrap();
+    assert_eq!(s.speed_pct, 70);
+    assert!(s.loops[0].training.on, "{:?}", s.loops);
+    drop(m);
+
+    // The same name on the same drive: the file of the first export is replaced.
+    let file = e.export_loop(401, &drive);
+    assert!(std::fs::read(file).unwrap() == plain, "the files differ");
+}
+
+#[test]
+fn ac_tascam_exports_the_selected_source() {
+    let mut e = Env::new();
+    let mut j = tempo(4, 0, 120.0);
+    j["loops"] = serde_json::json!([loop_json("loop-1", (64, 128), false)]);
+    j["current_loop"] = "loop-1".into();
+    j["source"] = "stem:guitar".into();
+    write_tempo(&mut e, 401, j);
+    let file = e.export_loop(401, &e.tascam("drive"));
+    let stem = slice_of(&e.track_dir(401).join("stems/guitar.flac"), BAR2);
+    let backing = slice_of(&e.track_dir(401).join("backings/backing.flac"), BAR2);
+    assert!(
+        stem != backing,
+        "the fixture's stem and backing are the same"
+    );
+    assert_wav_is(&file, &stem);
+    e.repo_unchanged();
+}
+
+#[test]
+fn ac_tascam_folder_without_music_in_capitals_is_refused_and_untouched() {
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, false);
+    let lower = e.folder("lower");
+    std::fs::create_dir(lower.join("music")).unwrap();
+    let none = e.folder("none");
+    std::fs::write(none.join("keep.txt"), b"mine").unwrap();
+    for base in [lower, none] {
+        let before = tree(&base);
+        e.script_answer("export-tascam", &base);
+        assert_eq!(
+            e.prepare_loop(401).unwrap_err(),
+            format!(
+                "No MUSIC folder (all capitals) in {}: is the Tascam mounted?",
+                base.display()
+            )
+        );
+        assert!(tree(&base) == before, "{} changed", base.display());
+        assert_eq!(e.settings().get().tascam_dir, None);
+        assert!(e.export.snapshot().is_none());
+        e.repo_unchanged();
+    }
+}
+
+#[test]
+fn ac_tascam_two_loops_give_two_files_without_another_dialog() {
+    let mut e = Env::new();
+    let loops = [
+        loop_json("loop-1", (0, 64), false),
+        loop_json("loop-2", (64, 128), false),
+    ];
+    let drive = e.tascam("drive");
+    let source = e.track_dir(401).join("backings/backing.flac");
+
+    write_loops(&mut e, 401, &loops, "loop-1");
+    let first = e.export_loop(401, &drive);
+    write_loops(&mut e, 401, &loops, "loop-2");
+    let second = e.export_loop(401, &drive);
+    assert_eq!(e.picker.starts().len(), 1);
+    for (file, n, range) in [(&first, 1, (0, 88200)), (&second, 2, BAR2)] {
+        assert_eq!(
+            file.file_name().unwrap().to_str().unwrap(),
+            format!("Stem Mix - {BAND} - loop {n}.wav")
+        );
+        assert_wav_is(file, &slice_of(&source, range));
+    }
+
+    // Also after a restart (`export_loop` scripts no answer for the remembered folder).
+    e.restart();
+    let plan = e.prepare_loop(401).unwrap().expect("no dialog needed");
+    assert_eq!(plan.path, second.display().to_string());
+    assert!(e.picker.starts().is_empty());
+
+    // The drive is unplugged: the dialog opens again (here it is cancelled).
+    std::fs::remove_dir_all(&drive).unwrap();
+    assert_eq!(e.prepare_loop(401).unwrap(), None);
+    let starts = e.picker.starts();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].0, DialogKind::ExportTascam);
+    assert!(!drive.exists());
+    e.repo_unchanged();
+}
+
+#[test]
+fn ac_tascam_overwrite_needs_confirmation() {
+    let mut e = Env::new();
+    bar2_loop(&mut e, 401, false);
+    let drive = e.tascam("drive");
+    let file = drive.join(format!("MUSIC/practice/Stem Mix - {BAND} - loop 1.wav"));
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"old").unwrap();
+    let before = tree(&drive);
+    e.script_answer("export-tascam", &drive);
+    let plan = e.prepare_loop(401).unwrap().unwrap();
+    assert!(plan.exists);
+    assert_eq!(
+        plan.path,
+        file.display().to_string(),
+        "the question names it"
+    );
+    // "No": nothing is started; and a start without the confirmation is refused.
+    assert!(tree(&drive) == before);
+    assert!(e
+        .start(&plan.token, false)
+        .unwrap_err()
+        .contains("already exists"));
+    assert!(tree(&drive) == before);
+    // "Yes".
+    assert_eq!(e.export_loop(401, &drive), file);
+    let source = e.track_dir(401).join("backings/backing.flac");
+    assert_wav_is(&file, &slice_of(&source, BAR2));
+    e.repo_unchanged();
+}
+
+#[test]
+fn ac_tascam_title_with_forbidden_characters_gives_a_fat_name() {
+    let mut e = Env::new();
+    set_text(&mut e, 401, "title", "A/B: C?");
+    bar2_loop(&mut e, 401, false);
+    let file = e.export_loop(401, &e.tascam("drive"));
+    assert_eq!(
+        file.file_name().unwrap().to_str().unwrap(),
+        format!("A_B_ C_ - {BAND} - loop 1.wav")
+    );
+    assert!(file.is_file());
+    e.repo_unchanged();
+}
+
+#[test]
+fn ac_tascam_cancel_leaves_the_drive_as_it_was() {
+    let mut e = Env::with(ExportState::new(Box::new(real_tools)).with_pace(5.0));
+    bar2_loop(&mut e, 401, false);
+    let empty = e.tascam("empty");
+    let used = e.tascam("used");
+    std::fs::create_dir(used.join("MUSIC/practice")).unwrap();
+    std::fs::write(used.join("MUSIC/practice/keep.wav"), b"mine").unwrap();
+    for drive in [empty, used] {
+        let before = tree(&drive);
+        e.script_answer("export-tascam", &drive);
+        // The first drive is remembered and still there: forget it, so that the dialog opens.
+        let _ = std::fs::remove_file(&e.settings_file);
+        let plan = e.prepare_loop(401).unwrap().unwrap();
+        assert!(plan.path.starts_with(drive.to_str().unwrap()), "{plan:?}");
+        let snap = e.start(&plan.token, false).unwrap();
+        assert_eq!(snap.phase, ExportPhase::Writing);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(tree(&drive) != before, "the export is under way");
+        assert!(e.export.cancel(&snap.job).is_some());
+        assert_eq!(e.wait().phase, ExportPhase::Cancelled);
+        assert!(tree(&drive) == before, "{} changed", drive.display());
+        e.repo_unchanged();
+    }
 }
