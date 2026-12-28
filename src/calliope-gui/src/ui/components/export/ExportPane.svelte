@@ -10,7 +10,7 @@
   import { lib, selectedTrack } from '$lib/library-state.svelte';
   import { frontendLog } from '$lib/ipc';
   import {
-    ex, answerConfirm, cancel, changeRc5Folder, changeRc500Folder, exportTo, isRunning, loadInfo, setSlowCountIn,
+    ex, answerConfirm, cancel, changeRc5Folder, changeRc500Folder, changeTascamDrive, exportTo, isRunning, loadInfo, setSlowCountIn,
   } from '$lib/export-state.svelte';
   import {
     confirmText, countInText, disabledReason, exportTarget, lastText, progressText, resultText,
@@ -120,15 +120,16 @@
       `rc500=${at('[data-testid="export-rc500-button"]')} rc500_memory=${at('#export-rc500-memory')} ` +
       `track1=${at('#export-rc500-track-1')} track2=${at('#export-rc500-track-2')} ` +
       `mp3=${at('[data-testid="export-mp3-button"]')} ogg=${at('[data-testid="export-ogg-button"]')} ` +
-      `slow=${at('#export-slow-count-in')}`
+      `slow=${at('#export-slow-count-in')} tascam=${at('[data-testid="export-tascam-button"]')} ` +
+      `tascam_change=${at('[data-testid="export-tascam-change"]')}`
     );
   }
 
   const viewLook = 'border-transparent bg-transparent dark:bg-transparent';
 </script>
 
-<div bind:this={pane} class="flex min-w-0 flex-col gap-3" data-testid="export-pane">
-  <div class="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
+<div bind:this={pane} class="flex min-w-0 flex-col gap-2" data-testid="export-pane">
+  <div class="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-3 gap-y-0">
     <label for="export-band" class="text-sm font-medium">Band</label>
     <Input id="export-band" value={track?.band ?? ''} readonly disabled={!track} class={viewLook} />
     <label for="export-album" class="text-sm font-medium">Album</label>
@@ -151,10 +152,10 @@
     </div>
   </div>
 
-  <fieldset class="@container flex min-w-0 flex-col gap-2 rounded-lg border border-border p-4 pb-3">
+  <fieldset class="@container flex min-w-0 flex-col gap-1 rounded-lg border border-border p-4 pb-2">
     <legend class="px-2 text-sm font-medium">Export...</legend>
-    <!-- Two columns when there is room (RC-5 | RC-500, MP3 | OGG), one otherwise. Each "Last:" line sits under its
-         button, so the heights do not depend on the text. -->
+    <!-- Two columns when there is room (RC-5 | RC-500, Tascam | MP3 and OGG), one otherwise. The rows under the
+         buttons have reserved heights, so the usual texts move nothing below them. -->
     <div class="grid grid-cols-1 gap-x-4 gap-y-2 @min-[576px]:grid-cols-2">
       <div class="flex min-w-0 flex-col gap-1" role="group" aria-label="BOSS RC-5" data-testid="export-rc5">
         <div class="flex min-h-11 items-center gap-3">
@@ -246,13 +247,45 @@
         </div>
         <p class="min-h-5 min-w-0 break-all text-sm text-muted-foreground" data-testid="export-last-rc500">{lastText('rc500', info?.last)}</p>
       </div>
-      <div class="flex min-w-0 flex-col gap-1">
-        <Button class="h-11 w-40" data-testid="export-mp3-button" {disabled} onclick={() => void exportTo('mp3', track)}>MP3 file</Button>
-        <p class="min-h-10 min-w-0 break-all text-sm text-muted-foreground" data-testid="export-last-mp3">{lastText('mp3', info?.last)}</p>
+      <div class="flex min-w-0 flex-col gap-1" role="group" aria-label="Tascam" data-testid="export-tascam">
+        <div class="flex min-h-11 flex-wrap items-center gap-2">
+          <Button
+            class="h-11 w-40"
+            data-testid="export-tascam-button"
+            {disabled}
+            onclick={() => void exportTo('tascam', track)}
+          >to Tascam</Button>
+          {#if ex.tascamDir}
+            <Button
+              variant="outline"
+              size="sm"
+              class="shrink-0"
+              data-testid="export-tascam-change"
+              disabled={running || ex.preparing}
+              onclick={() => void changeTascamDrive()}
+            >Change...</Button>
+          {/if}
+        </div>
+        <div class="min-h-5 min-w-0">
+          {#if ex.tascamDir}
+            <p
+              class="min-w-0 break-all text-sm"
+              data-testid="export-tascam-folder"
+              title="To: {ex.tascamDir}"
+            >To: {ex.tascamDir}</p>
+          {/if}
+        </div>
+        <p class="min-h-10 min-w-0 break-all text-sm text-muted-foreground" data-testid="export-last-tascam">{lastText('tascam', info?.last)}</p>
       </div>
       <div class="flex min-w-0 flex-col gap-1">
-        <Button class="h-11 w-40" data-testid="export-ogg-button" {disabled} onclick={() => void exportTo('ogg', track)}>OGG file</Button>
-        <p class="min-h-10 min-w-0 break-all text-sm text-muted-foreground" data-testid="export-last-ogg">{lastText('ogg', info?.last)}</p>
+        <div class="flex gap-2">
+          <Button class="h-11 min-w-0 flex-1" data-testid="export-mp3-button" {disabled} onclick={() => void exportTo('mp3', track)}>MP3 file</Button>
+          <Button class="h-11 min-w-0 flex-1" data-testid="export-ogg-button" {disabled} onclick={() => void exportTo('ogg', track)}>OGG file</Button>
+        </div>
+        <div class="flex min-h-[5.25rem] min-w-0 flex-col gap-1">
+          <p class="min-w-0 break-all text-sm text-muted-foreground empty:hidden" data-testid="export-last-mp3">{lastText('mp3', info?.last)}</p>
+          <p class="min-w-0 break-all text-sm text-muted-foreground empty:hidden" data-testid="export-last-ogg">{lastText('ogg', info?.last)}</p>
+        </div>
       </div>
     </div>
     <p role="status" class="min-h-5 text-sm text-muted-foreground" data-testid="export-reason">{reason ?? ''}</p>

@@ -551,14 +551,20 @@ describe('Track pane: export rows', () => {
     expect('exports' in saves[0]).toBe(false);
   });
 
-  it('shows the RC-500 row between RC-5 and MP3, with memory and track', async () => {
+  it('shows the RC-500 and Tascam rows between RC-5 and MP3', async () => {
     const t = withExports();
-    t.exports = { ...t.exports!, rc500: { memory: 7, track: 2, at: '2026-11-07T17:30:00Z' } };
+    const path = 'MUSIC/backing/B/A/03 - S.wav';
+    t.exports = {
+      ...t.exports!,
+      rc500: { memory: 7, track: 2, at: '2026-11-07T17:30:00Z' },
+      tascam: { path, at: '2026-12-28T20:00:00Z' },
+    };
     tracks[0] = t;
     await open(t.title);
-    expect(exportIds()).toEqual(['track-export-rc5', 'track-export-rc500', 'track-export-mp3']);
+    expect(exportIds()).toEqual(['track-export-rc5', 'track-export-rc500', 'track-export-tascam', 'track-export-mp3']);
+    expect(field('Tascam').value).toBe(`${path} (${formatStamp('2026-12-28T20:00:00Z')})`);
     expect(field('RC-500').value).toBe(`memory 7, track 2 (${formatStamp('2026-11-07T17:30:00Z')})`);
-    expect(logs).toContain('track exports id=' + t.id + ' rows=rc5,rc500,mp3');
+    expect(logs).toContain('track exports id=' + t.id + ' rows=rc5,rc500,tascam,mp3');
   });
 
   it('mergeTracks during edit mode updates the rows and keeps the draft', async () => {

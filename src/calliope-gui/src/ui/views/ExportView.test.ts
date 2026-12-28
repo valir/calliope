@@ -22,6 +22,7 @@ let chooseResult: string | null | Error;
 let startError: string | null;
 let slowError: string | null;
 let slowOf: Record<string, boolean>;
+let infoError: string | null;
 
 /** `info` with the slow values of the track, when its switch is on. */
 function withSlow(id: string): ExportInfo {
@@ -58,6 +59,7 @@ beforeEach(() => {
   startError = null;
   slowError = null;
   slowOf = {};
+  infoError = null;
   sendIndex = 0;
   prepareError = null;
   plan = { token: 'tok', path: '/out/a.mp3', exists: false, base: '/out' };
@@ -72,7 +74,10 @@ beforeEach(() => {
     calls.push([cmd, a]);
     if (cmd === 'get_repository') return { root: '/tmp/repo', is_default: true, status: 'ok' };
     if (cmd === 'list_tracks') return { root: '/tmp/repo', tracks: structuredClone(FIXTURE_TRACKS), problems: [] };
-    if (cmd === 'export_info') return withSlow(a.id as string);
+    if (cmd === 'export_info') {
+      if (infoError) throw infoError;
+      return withSlow(a.id as string);
+    }
     if (cmd === 'set_slow_count_in') {
       if (slowError) throw slowError;
       slowOf[a.id as string] = a.on as boolean;
@@ -88,9 +93,9 @@ beforeEach(() => {
       if (startError) throw startError;
       channelId = (a.events as { id: number }).id;
       sendIndex = 0;
-      return snapshot({ target: (lastTarget as 'rc5' | 'rc500' | 'mp3' | 'ogg') });
+      return snapshot({ target: (lastTarget as ExportSnapshot['target']) });
     }
-    if (cmd === 'choose_rc5_folder' || cmd === 'choose_rc500_folder') {
+    if (cmd === 'choose_rc5_folder' || cmd === 'choose_rc500_folder' || cmd === 'choose_tascam_folder') {
       if (chooseResult instanceof Error) throw chooseResult.message;
       return chooseResult;
     }
@@ -867,6 +872,134 @@ describe('Export view', () => {
       expect(screen.getByTestId('export-rc500-to')).toBeTruthy();
       await click5('to BOSS RC-500', '/media/B');
       expect(lastTarget500().reuse).toBeNull();
+    });
+  });
+
+  describe('Tascam', () => {
+    const DIR = '/run/media/u/DR-05XP';
+    const FILE = `${DIR}/MUSIC/backing/Band/Album/03 - Song.wav`;
+    const drive = () => screen.queryByTestId('export-tascam-folder')?.textContent ?? null;
+    const change = () => screen.queryByTestId('export-tascam-change') as HTMLButtonElement | null;
+    const infoCalls = () => names().filter((n) => n === 'export_info').length;
+    const chooseCalls = () => names().filter((n) => n === 'choose_tascam_folder').length;
+
+    it('is enabled and disabled with the others, the no-tempo reason included', async () => {
+      await renderWithTrack();
+      expect(btn('to Tascam').disabled).toBe(false);
+      cleanup();
+      resetExport();
+      info = { ...info, available: false, reason: NO_TEMPO, count_in: null };
+      render(ExportView);
+      await waitFor(() => expect(reason()).toBe(NO_TEMPO));
+      expect(btn('to Tascam').disabled).toBe(true);
+    });
+
+    it('sends the tascam target; without a drive there is no "To:" and no Change...', async () => {
+      plan = { token: 'tok', path: FILE, exists: false, base: DIR };
+      await renderWithTrack();
+      expect(drive()).toBeNull();
+      expect(change()).toBeNull();
+      await fireEvent.click(btn('to Tascam'));
+      await waitFor(() => expect(names()).toContain('start_export'));
+      expect(targets).toEqual([{ kind: 'tascam' }]);
+      // The plan's base is the drive.
+      expect(drive()).toBe(`To: ${DIR}`);
+      expect(change()).not.toBeNull();
+    });
+
+    it('takes "To:" from the info and loads it again after a cancelled dialog or a refusal', async () => {
+      info = { ...info, tascam_dir: DIR };
+      plan = null;
+      await renderWithTrack();
+      expect(drive()).toBe(`To: ${DIR}`);
+      expect(screen.getByTestId('export-tascam-folder').title).toBe(`To: ${DIR}`);
+      expect(change()!.textContent).toBe('Change...');
+      // The drive is gone by now.
+      info = { ...info, tascam_dir: null };
+      let before = infoCalls();
+      await fireEvent.click(btn('to Tascam'));
+      await waitFor(() => expect(drive()).toBeNull());
+      expect(infoCalls()).toBe(before + 1);
+      expect(change()).toBeNull();
+      expect(names()).not.toContain('start_export');
+
+      info = { ...info, tascam_dir: DIR };
+      prepareError = 'No MUSIC folder';
+      before = infoCalls();
+      await fireEvent.click(btn('to Tascam'));
+      await waitFor(() => expect(drive()).toBe(`To: ${DIR}`));
+      expect(infoCalls()).toBe(before + 1);
+      expect(screen.getByTestId('export-result').textContent).toBe('Export failed: No MUSIC folder');
+    });
+
+    it('Change... picks a drive, keeps it on cancel, shows a refusal and is disabled while running', async () => {
+      info = { ...info, tascam_dir: DIR };
+      await renderWithTrack();
+      chooseResult = '/run/media/u/OTHER';
+      await fireEvent.click(change()!);
+      await waitFor(() => expect(drive()).toBe('To: /run/media/u/OTHER'));
+      chooseResult = null;
+      await fireEvent.click(change()!);
+      await waitFor(() => expect(chooseCalls()).toBe(2));
+      await waitFor(() => expect(change()!.disabled).toBe(false));
+      expect(drive()).toBe('To: /run/media/u/OTHER');
+      chooseResult = new Error('No MUSIC folder');
+      await fireEvent.click(change()!);
+      await waitFor(() =>
+        expect(screen.getByTestId('export-result').textContent).toBe('Folder not changed: No MUSIC folder'));
+      expect(drive()).toBe('To: /run/media/u/OTHER');
+      expect(names()).not.toContain('prepare_export');
+
+      await fireEvent.click(btn('MP3 file'));
+      await waitFor(() => expect(names()).toContain('start_export'));
+      send({ phase: 'writing', progress: 0.1 });
+      await waitFor(() => expect(change()!.disabled).toBe(true));
+    });
+
+    it('a new visit forgets the drive and shows the one of the new info', async () => {
+      info = { ...info, tascam_dir: DIR };
+      await renderWithTrack();
+      expect(drive()).toBe(`To: ${DIR}`);
+      cleanup();
+      // Without an info answer nothing of the earlier visit is left.
+      infoError = 'no info';
+      render(ExportView);
+      await waitFor(() => expect(screen.getByTestId('export-result').textContent).toBe('Export failed: no info'));
+      expect(drive()).toBeNull();
+      cleanup();
+      infoError = null;
+      info = { ...info, tascam_dir: '/run/media/u/OTHER' };
+      render(ExportView);
+      await waitFor(() => expect(drive()).toBe('To: /run/media/u/OTHER'));
+    });
+
+    it('asks before replacing, then shows the done text and the refreshed "Last:" line', async () => {
+      info = { ...info, tascam_dir: DIR };
+      plan = { token: 'tok', path: FILE, exists: true, base: DIR };
+      await renderWithTrack();
+      expect(screen.getByTestId('export-last-tascam').textContent).toBe('');
+      await fireEvent.click(btn('to Tascam'));
+      const dlg = await screen.findByRole('alertdialog');
+      expect(dlg.textContent).toContain(`Replace the existing file ${FILE}?`);
+      await fireEvent.click(screen.getByRole('button', { name: 'No' }));
+      await tick();
+      expect(names()).not.toContain('start_export');
+      await fireEvent.click(btn('to Tascam'));
+      await screen.findByRole('alertdialog');
+      await fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+      await waitFor(() => expect(names()).toContain('start_export'));
+      expect(calls.find((x) => x[0] === 'start_export')![1].overwrite).toBe(true);
+      const before = infoCalls();
+      info = {
+        ...info,
+        last: { ...info.last, tascam: { path: 'MUSIC/backing/Band/Album/03 - Song.wav', at: '2026-12-28T12:00:00Z' } },
+      };
+      send({ phase: 'done', path: FILE, clipped: 0, root: '/tmp/repo', records: [], info_error: null });
+      await waitFor(() => expect(screen.getByTestId('export-result').textContent)
+        .toBe(`Written to ${FILE}. Eject the Tascam before you unplug it.`));
+      await waitFor(() => expect(screen.getByTestId('export-last-tascam').textContent)
+        .toBe('Last: Band/Album/03 - Song.wav, 2026-12-28'));
+      expect(infoCalls()).toBeGreaterThan(before);
     });
   });
 });
