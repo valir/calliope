@@ -37,6 +37,8 @@ pub struct FileExport {
 pub struct TrackExports {
     pub rc5: Option<Rc5Export>,
     pub rc500: Option<Rc500Export>,
+    /// Its path is relative to the drive's root.
+    pub tascam: Option<FileExport>,
     pub mp3: Option<FileExport>,
     pub ogg: Option<FileExport>,
 }
@@ -45,6 +47,7 @@ pub struct TrackExports {
 pub enum ExportEntry {
     Rc5 { memory: u8 },
     Rc500 { memory: u8, track: u8 },
+    Tascam { path: String },
     Mp3 { path: String },
     Ogg { path: String },
 }
@@ -60,6 +63,19 @@ fn file_entry(o: Option<&Value>) -> Option<FileExport> {
     let o = o?.as_object()?;
     let path = o.get("path")?.as_str()?;
     if path.is_empty() || !Path::new(path).is_absolute() {
+        return None;
+    }
+    Some(FileExport {
+        path: path.to_string(),
+        at: at_of(o),
+    })
+}
+
+/// As `file_entry`, for a file on a drive: the path is relative to the drive's root.
+fn drive_entry(o: Option<&Value>) -> Option<FileExport> {
+    let o = o?.as_object()?;
+    let path = o.get("path")?.as_str()?;
+    if path.is_empty() || Path::new(path).is_absolute() {
         return None;
     }
     Some(FileExport {
@@ -92,6 +108,7 @@ pub fn read(v: Option<&Value>) -> TrackExports {
     TrackExports {
         rc5,
         rc500,
+        tascam: drive_entry(obj.get("tascam")),
         mp3: file_entry(obj.get("mp3")),
         ogg: file_entry(obj.get("ogg")),
     }
@@ -123,6 +140,10 @@ pub fn set(obj: &mut Map<String, Value>, entry: &ExportEntry, at: &str) {
                 ("memory".to_string(), Value::from(*memory)),
                 ("track".to_string(), Value::from(*track)),
             ]),
+        ),
+        ExportEntry::Tascam { path } => (
+            "tascam",
+            Map::from_iter([("path".to_string(), Value::from(path.as_str()))]),
         ),
         ExportEntry::Mp3 { path } => (
             "mp3",
@@ -454,6 +475,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_and_sets_the_tascam_entry() {
+        let mut o = obj(json!({"exports": {"mp3": {"path": "/a.mp3", "at": "old"}, "flac": 5}}));
+        let path = "MUSIC/backing/B/A/03 - S.wav";
+        set(&mut o, &ExportEntry::Tascam { path: path.into() }, "t");
+        assert_eq!(o["exports"]["tascam"], json!({"path": path, "at": "t"}));
+        assert_eq!(o["exports"]["mp3"], json!({"path": "/a.mp3", "at": "old"}));
+        assert_eq!(o["exports"]["flac"], 5);
+        let e = read(o.get("exports")).tascam.unwrap();
+        assert_eq!((e.path.as_str(), e.at.as_str()), (path, "t"));
+        // Anything wrong is just absent; a missing time is empty.
+        for bad in [
+            json!("x"),
+            json!({}),
+            json!({"path": ""}),
+            json!({"path": "/abs/a.wav"}),
+            json!({"path": 5}),
+        ] {
+            assert_eq!(read(Some(&json!({"tascam": bad}))).tascam, None, "{bad}");
+        }
+        let e = read(Some(&json!({"tascam": {"path": "MUSIC/a.wav"}})));
+        assert_eq!(e.tascam.unwrap().at, "");
+    }
+
+    #[test]
     fn serializes_missing_kinds_as_null() {
         let e = TrackExports {
             mp3: Some(FileExport {
@@ -464,7 +509,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&e).unwrap(),
-            json!({"rc5": null, "rc500": null, "mp3": {"path": "/a", "at": "t"}, "ogg": null})
+            json!({"rc5": null, "rc500": null, "tascam": null, "mp3": {"path": "/a", "at": "t"}, "ogg": null})
         );
     }
 }

@@ -486,6 +486,9 @@ impl Repository {
                     "calliope: export recorded id={id} target=rc500 memory={memory} track={track} at={at}"
                 )
             }
+            ExportEntry::Tascam { path } => {
+                eprintln!("calliope: export recorded id={id} target=tascam path={path} at={at}")
+            }
             ExportEntry::Mp3 { path } => {
                 eprintln!("calliope: export recorded id={id} target=mp3 path={path} at={at}")
             }
