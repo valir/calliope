@@ -3545,3 +3545,57 @@ fn jump_to_start_stops_at_the_set_first_beat() {
         1200
     );
 }
+
+#[test]
+fn loop_take_is_the_current_loop_of_the_selected_source() {
+    let (_t, spec, mut m, _b, _e) = opened(WITH_TEMPO);
+    let t0 = Instant::now();
+    let first = m.loop_take(&spec.id).unwrap();
+    assert_eq!((first.number, first.source.as_str()), (1, GUITAR));
+    assert_eq!(first.id, spec.id);
+    let guitar = spec.sources.iter().find(|s| s.key == GUITAR).unwrap();
+    assert_eq!(first.file, spec.dir.join(&guitar.file));
+    assert_eq!((first.cut.from, first.cut.frames), (110_250, 176_400));
+    assert_eq!(first.cut.count_in, None);
+
+    // neither the speed nor Training is in the take
+    m.speed(&spec.id, SpeedAction::Set(70), t0).unwrap();
+    let training = Training {
+        on: true,
+        start: 60,
+        end: 80,
+        step: 10,
+        repeats: 2,
+    };
+    m.loop_action(&spec.id, LoopAction::Training(training), t0)
+        .unwrap();
+    assert_eq!(m.loop_take(&spec.id).unwrap(), first);
+
+    m.loop_action(&spec.id, LoopAction::Select(1), t0).unwrap();
+    let second = m.loop_take(&spec.id).unwrap();
+    assert_eq!(second.number, 2);
+    assert_eq!((second.cut.from, second.cut.frames), (580_650, 117_600));
+    assert_eq!(second.cut.count_in, Some(count_in_plan(90.0, 44_100)));
+
+    // a loop added before both moves their numbers
+    m.seek(&spec.id, 0, t0).unwrap();
+    m.loop_action(&spec.id, LoopAction::Add, t0).unwrap();
+    assert_eq!(m.loop_take(&spec.id).unwrap().number, 1);
+    m.loop_action(&spec.id, LoopAction::Select(1), t0).unwrap();
+    let moved = m.loop_take(&spec.id).unwrap();
+    assert_eq!((moved.number, moved.cut), (2, first.cut));
+
+    m.loop_action(&spec.id, LoopAction::Select(5), t0).unwrap();
+    assert_eq!(m.loop_take(&spec.id).unwrap_err(), "Set the loop end first");
+    for _ in 0..4 {
+        m.loop_action(&spec.id, LoopAction::Remove, t0).unwrap();
+    }
+    assert_eq!(
+        m.loop_take(&spec.id).unwrap_err(),
+        "There is no loop selected"
+    );
+    assert_eq!(
+        m.loop_take("nope").unwrap_err(),
+        "no player session for nope"
+    );
+}

@@ -21,6 +21,7 @@ pub mod import_normalize;
 pub mod import_tmp;
 pub mod ipc;
 pub mod local_source;
+pub mod loop_cut;
 pub mod loudness;
 pub mod media;
 pub mod metronome;

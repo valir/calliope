@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::audio_out::{OutputBackend, OutputHandle};
+use crate::loop_cut::{self, LoopTake, EXPORT_RATE};
 use crate::metronome::{count_in_plan, section_clicks, Click, CountIn};
 use crate::player_source::{self, Pcm, Source, PEAK_BUCKETS};
 use crate::player_state::{self, LoopRec, Mark, PlayerState};
@@ -1460,7 +1461,7 @@ impl Session {
     }
 
     fn frame_of_ms_f(&self, ms: f64) -> u64 {
-        ((ms * f64::from(self.pcm.rate) / 1000.0).round().max(0.0) as u64).min(self.pcm.frames)
+        loop_cut::frame_of_ms(ms, self.pcm.rate, self.pcm.frames)
     }
 
     /// The first frame at or after `ms` (a tolerance absorbs float noise on whole-frame times).
@@ -1472,10 +1473,7 @@ impl Session {
     }
 
     fn boundary_ms(&self, b: Boundary) -> f64 {
-        match b {
-            Boundary::Ms { ms } => ms,
-            Boundary::Tick { tick } => self.state.tempo.ms_at(tick),
-        }
+        loop_cut::boundary_ms(&self.state.tempo, b)
     }
 
     /// The count-in for a start at `ms` (the music starts on the next beat, see `beat_lead`), at `pct`; none
@@ -1487,21 +1485,7 @@ impl Session {
 
     /// Song frames from a start at `ms` to the next beat of the grid (0 on a beat or without a tempo).
     fn beat_lead(&self, ms: f64) -> u64 {
-        let bpm = self.state.tempo.bpm_at(ms);
-        if bpm <= 0.0 {
-            return 0;
-        }
-        let half_frame = 500.0 / f64::from(self.pcm.rate.max(1));
-        let beat = 60000.0 / bpm;
-        match self
-            .state
-            .tempo
-            .beats_in(ms - half_frame, ms + 2.0 * beat)
-            .first()
-        {
-            Some(&(g, _)) => self.frame_of_ms_f(g).saturating_sub(self.frame_of_ms_f(ms)),
-            None => 0,
-        }
+        loop_cut::beat_lead(&self.state.tempo, ms, self.pcm.rate, self.pcm.frames)
     }
 
     /// Logs a count-in; Play adds the index of the section that counted in.
@@ -2617,6 +2601,34 @@ impl PlayerManager {
     }
 
     // ---------------------------------------------------------------- loops
+
+    /// The current loop of the selected source, as an export would write it (`loop_cut`, at 44.1 kHz).
+    pub fn loop_take(&self, id: &str) -> Result<LoopTake, String> {
+        let s = match self.session.as_ref() {
+            Some(s) if s.id == id => s,
+            _ => return Err(format!("no player session for {id}")),
+        };
+        if s.switching.is_some() {
+            return Err("The source is still loading".into());
+        }
+        let (Some(index), Some(l)) = (s.loop_index(), s.state.current()) else {
+            return Err("There is no loop selected".into());
+        };
+        let source = s
+            .sources
+            .iter()
+            .find(|x| Some(&x.key) == s.state.source.as_ref())
+            .ok_or("The track has no audio source")?;
+        let rate = u64::from(s.pcm.rate.max(1));
+        let total = (s.pcm.frames * u64::from(EXPORT_RATE) + rate / 2) / rate;
+        Ok(LoopTake {
+            id: s.id.clone(),
+            number: index + 1,
+            source: source.key.clone(),
+            file: s.dir.join(&source.file),
+            cut: loop_cut::loop_cut(&s.state.tempo, l, EXPORT_RATE, total)?,
+        })
+    }
 
     fn playable_loop(&self, id: &str) -> Result<(), String> {
         match self.session.as_ref() {
