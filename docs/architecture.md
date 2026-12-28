@@ -2150,3 +2150,18 @@ writers, two sets of cleanup rules).
 
 Alternatives: the RC-5's per-visit skip (the spec wants no dialog after a restart); stable loop ids in the name (the owner
 chose the number shown in the Loops box).
+
+### 2026-12-28: Player: Sections and Loops are full-width groups of two rows, one above the other; every pane message lives in the placeholder box   (feature: gui-loop-export-tascam; plan §2.7; spec requirement 12, owner decision 4)
+Replaces the side-by-side row of 2026-10-26 and earlier. The owner wants "To Tascam" on the Play / Loop On / Count-In /
+Train... row and Loops in two wide rows. Those need about 730 px, and Sections' buttons 465, of the 898 px there are at
+1280x800, so Loops goes under Sections. That fits in height only because Sections drops from four rows to two at full width
+(name and Start controls on the title row, Click / Count In beside the section buttons). Together they are about 53 px
+taller; the placeholder absorbs it (110 to 57 px, minimum 40.5), and Playback does not move.
+- **Little height is left (about 16 px):** a new line in the Player pane causes a scrollbar at 1280x800. Messages therefore go
+  into the placeholder box (loading, errors, `player.json` notes, the export result) or an existing status slot, never into
+  a line of their own. `gui-tablatures`, which will fill that box, has to find room for both.
+- **Checks:** `overflow=0` and equal `sections_w`, `loops_w` and `playback_w` in the `player layout` line; `loops_beside` stays in
+  the line but is always 0.
+
+Alternatives: Loops full width with Sections unchanged (scrolls by about 91 px); a narrower Sections beside Loops (its
+buttons do not fit); Playback on one line (about 1250 px needed); smaller buttons (read and used from 1-2 m).

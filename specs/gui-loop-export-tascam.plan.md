@@ -12,7 +12,7 @@ The Player's Loops group gets a "To Tascam" button that writes the current loop,
 `<root>/MUSIC/practice/<Title> - <Band> - loop <n>.wav` as a 32-bit float WAV, with the Player's count-in in front when
 the loop's Count-In is on. It is a fifth kind of the existing export job: same slot, ffmpeg decode, WAV writer, part file
 and rename, overwrite token and cancel. The drive is remembered in the settings, so after the first pick there is no dialog
-while it is mounted.
+while it is mounted. To make room, Sections and Loops become full-width groups of two rows each.
 
 ## 2. Design
 
@@ -176,35 +176,110 @@ A cancelled or refused pick keeps the old folder.
 
 ### 2.7 Layout
 
-Measured from the current screenshots at 1280x800: the Loops group is as tall as Sections and has about 40 px free under
-its third line, today holding the 22.5 px status line. The third line itself is full.
+**Choice:** Sections and Loops each take the full width, one above the other, and both get two rows. Two wide Loops rows need
+about 730 px, so they cannot stay beside Sections; and a full-width Loops only fits in height if Sections gives up the two
+rows it no longer needs at that width.
 
 ```
-| [Play] [Loop On] [Count-In] [Train...]          |  third line, unchanged
-| [To Tascam] [folder icon]  status text          |  fourth row, h-8 (36 px), in place of the status line
+1280x800, tree folded (pane 965 px, groups 929 px, 898 px inside)
++ waveform ------------------------------------------------------------------------------+
++ Sections ------------------------------------------------------------------------------+
+| Sections  BPM [120] [ ]V  [Name this section]   Start [0] /64 +0:00.000 [Find start] [Detect BPM] |
+| [+] [-] [x2] [/2] [Prev] [|<] [>|] [Next]   [Click] [Count In]  Section 1 of 1 - 120 BPM |
+| message line                                                                           |
++ Loops ---------------------------------------------------------------------------------+
+| Loops [Prev] [+] [1/2] [-] [Next]    [>] [17.1.0] ======slider====== [25.1.0] [<]      |
+| [Play] [Loop On] [Count-In] [Train...] [To Tascam] [folder]   status, up to two lines  |
++ Playback (unchanged, same place) ------------------------------------------------------+
 ```
 
-- **Row:** `flex h-8 items-center gap-2`, `role="group"` `aria-label="Loop export"`. "To Tascam": outline, `h-8 px-2 text-sm`
-  (the size of the Start row's buttons). Folder button: `h-8 w-8`, lucide `folder` icon, `aria-label` and title "Choose
-  another Tascam folder". Row bottom at about y 555 against 559 available, so the group does not grow and **no other control
-  moves**. If `overflow` is not 0 or a coordinate moves, use `h-7`.
+**Height at 1280x800** (padding and border of a group: 31 px; measured today: Sections and Loops 269.5 px side by side,
+placeholder 110.5 px with a minimum of 40.5 px):
+
+| Option | Sections + Loops | More than today | Placeholder left |
+|---|---|---|---|
+| **Both full width, two rows each (chosen)** | 161.5 + 9 + 152.5 = 323 | 53.5 | 57, no scrollbar |
+| Loops full width, Sections as it is | 269.5 + 9 + 152.5 = 431 | 161.5 | scrolls by about 91 |
+| Side by side, narrower Sections | Sections needs 465 px inside for its buttons, two Loops rows need about 730; 898 exist | - | does not fit |
+| Second option, with Playback on one line | transport, slider and speed need about 1250 px; 898 exist | - | does not fit |
+
+Sections: 31 + 40.5 + 4.5 + 58.5 + 4.5 + 22.5. Loops: 31 + 58.5 + 4.5 + 58.5. Button heights and text sizes do not change.
+
+**Width at 1280x800** (898 px inside):
+- Sections row 1: title 84, BPM 174, name box, Start row 450, three gaps of 13.5: 748.5 without the name box, which gets the
+  other 149.5 px (180 today).
+- Sections row 2: eight buttons 443 (gap 6.75 instead of 9), Click and Count In 187, two gaps of 9: 250 px for the status
+  ("Section 10 of 12 · 93.4 BPM" needs about 240).
+- Loops row 1: list 381.5, gap 13.5, range 503, of which the slider gets about 179 (69 today).
+- Loops row 2: Play 72, Loop On 99, Count-In 105, Train... 87, To Tascam 117, folder 49.5, five gaps of 6.75: 563. The status
+  gets 321 px after a 13.5 px gap.
+
+**Structure** (every control keeps its label, accessible name, size and group name):
+- `PlayerPane`: the wrapper of the two groups becomes `flex flex-col gap-2`; both groups are `w-full`.
+- `SectionsSection`: row 1 `flex flex-wrap items-center gap-x-3 gap-y-1` holds the title, `BpmSection`, the name box
+  (`min-w-24 max-w-40 flex-1 basis-24`, so that it shrinks before the row wraps) and `SectionOffset`. Row 2, `flex flex-wrap
+  items-center gap-x-2 gap-y-1`, holds the eight buttons in `flex min-w-0 max-w-full flex-wrap gap-x-1.5 gap-y-2`, the "This
+  section" group, and the status (`min-w-0 flex-1 basis-40 truncate`, with its text as title). The message line stays.
+- The invalid-BPM note (`bpm-note`) moves from the title row to the message line, in place of the message: in the row it would
+  wrap the Start controls to a new line and cause a scrollbar. Same text, `role="alert"` and test id.
+- `LoopsSection`: without `max-w-[24rem]` and `basis-[23rem]`; two rows with `gap-1`. Row 1 `flex flex-wrap items-center gap-x-3
+  gap-y-2` holds the groups "Loop list" (`min-w-0 max-w-full`) and "Loop range" (`min-w-0 flex-1 basis-72`). Row 2, same
+  classes, holds "Loop playback" and the status.
+- **To Tascam**, in "Loop playback" after Train...: outline, `h-[3.25rem] w-[6.5rem] px-2 text-lg`, a fixed width so that nothing
+  moves when it reads "Cancel". Then the folder button: `h-[3.25rem] w-11 px-0`, lucide `folder` icon, `aria-label` and
+  title "Choose another Tascam folder", disabled while an export runs.
 - **While a Tascam export runs** the button reads "Cancel" (as Detect BPM does). A click with `event.detail > 1` is ignored
   then, so a double click on "To Tascam" does not cancel.
 - **Disabled titles**, first that applies: "Open a track first", "Set the loop end first", "An export is running".
-- **Status text** keeps `data-testid="loop-status"`, `role="status"` and `min-h-5`, gets `min-w-0 flex-1` and the title of its
-  text. Priority: loop error, `Exporting... n %`, Training progress, short export result. Training stays `text-base` and
-  truncated; the others are `text-sm leading-tight line-clamp-2`, so the longest loop message still fits in about 255 px.
-- **The full result, refusal or folder** goes into the Player's message box (the dashed "tablature" placeholder), where the
-  `player.json` messages already appear: about 110 px high and 930 px wide at 1280x800, so a long path wraps without moving
-  anything. `text-base`, `min-w-0 [overflow-wrap:anywhere]`, `role="alert"` with `text-destructive` for errors, else
-  `role="status"`, `data-testid="loop-export-line"`. The box uses `min-h-fit` then, and the placeholder text is hidden.
-- **At 1024x640** the pane scrolls vertically as before and Loops may be far from the box; the short status beside the
-  button tells the outcome. `hscroll` stays 0.
-- **Check:** the existing `player layout` line, with ` tascam=<x>,<y> tascam_folder=<x>,<y>` appended (button centres in
-  window pixels). Its existing fields do not change.
+- **Status** (`data-testid="loop-status"`, `role="status"`, `min-h-5` kept): `min-w-0 flex-1 basis-48 text-base leading-tight
+  line-clamp-2`, its text as title. Two lines are 45 px, less than the buttons, so it never adds height. Priority: loop error,
+  `Exporting... n %`, Training progress, short export result.
+- **The Player's message box** (the dashed "tablature" placeholder) shows the full export result, refusal or folder, where the
+  `player.json` messages already appear: `role="alert"` and `text-destructive` for errors, else `role="status"`,
+  `data-testid="loop-export-line"`, `text-base leading-tight [overflow-wrap:anywhere]`, its text as title. Alone it may take two
+  lines (`line-clamp-2`, about 200 characters); with another message, each takes one line.
+- **The pane's other messages** (`Loading... n%`, the load error, the inactive message, the audio error) move into the same box,
+  same texts and roles, `text-base leading-tight`. Today each is a 40.5 px line above the box; only 16.5 px of slack is left,
+  so the scrollbar would flash at every track load. The box has `min-h-fit` when it shows a message.
+- **1024x640:** the rows wrap: tree folded, to about today's rows; tree shown, To Tascam and the folder button fit beside
+  Train... on the line it already has. The pane scrolls vertically as today, `hscroll` stays 0. Loops can be far from the
+  message box there; the short status tells the outcome.
+- **Wide windows (owner, 2026-12-28):** when the pane is wide enough for both groups with their two rows unwrapped, they sit
+  side by side: a container query on `PlayerPane`'s wrapper (its own width, not the viewport's, so the folded or shown tree
+  counts) switches it from `flex-col` to a row with equal heights. Estimated need: Sections about 875 px and Loops about
+  800 px, so a pane of about 1720 px, that is a window of about 2040 CSS px with the tree folded. The implementer measures the
+  real widths and sets the threshold so that no row wraps just above it. Below it nothing changes from the sketch above.
+  Display scaling counts: a 2560x1600 screen has 2560 CSS px at 100 %, but 1280x800 at 200 %.
+- **Training popover:** still opens to the left of Train..., now at about x 280..640, inside the window.
+- **Check:** the `player layout` line, with ` tascam=<x>,<y> tascam_folder=<x>,<y>` appended (button centres in window
+  pixels). `loops_beside` stays in the line: 0 at 1280x800, 1 in a wide window; at 1280x800 tree folded `sections_w`, `loops_w` and
+  `playback_w` are all 929.
+- **Tab order** follows the new visual order: the Start controls come before the section buttons.
 
-Rejected: a row of its own under the status line (24 px taller, every coordinate below the waveform moves); a popover (one
-more click on each export); the long result in the status line (it would be cut before "Eject").
+**Fallbacks**, only if the measured `overflow` at 1280x800 is not 0, in this order: the box's `py-1` to `py-0.5`; the groups' `p-3` to
+`p-2.5` (9 px in all). Never smaller buttons or text.
+
+**What moves at 1280x800, tree folded** (expected centres; the implementer confirms them on a screenshot). The source row, the
+Playback group and the tree do not move.
+
+| Constant | Today | Expected |
+|---|---|---|
+| `WAVE_BAR`, `WAVE_SECTION0`, `WAVE_SECTION1` | y 252 | y 198 |
+| `WAVE_LABEL0` | (370, 286) | (370, 232) |
+| `BPM` | (534, 341) | (534, 287) |
+| `SEC_NAME` | (723, 341) | (708, 287) |
+| `SEC_OFFSET`, `FIND_START`, `SEC_DETECT` | x 432, 643, 746; y 511 | x 881, 1092, 1195; y 287 |
+| `SEC_ADD`, `SEC_REMOVE`, `SEC_DOUBLE`, `SEC_HALVE` | x 373, 432, 490, 549; y 394 | x 373, 429, 485, 542; y 341 |
+| `SEC_PREV`, `SEC_START`, `SEC_END`, `SEC_NEXT` | x 607, 666, 724, 782; y 394 | x 598, 654, 710, 767; y 341 |
+| `SEC_CLICK`, `SEC_COUNT_IN` | x 384, 481; y 458 | x 836, 933; y 341 |
+| `LOOP_ADD` | (1009, 350) | (504, 467) |
+| `MARK_START`, `MARK_END` | x 881, 1219; y 418 | x 770, 1219; y 467 |
+| `LOOP_PLAY`, `LOOP_ON`, `LOOP_COUNT_IN` | x 889, 981, 1090; y 485 | x 384, 476, 585; y 530 |
+| `TRAIN_OPEN` | (1194, 485) | (689, 530) |
+| To Tascam, folder | - | (798, 530), (888, 530) |
+
+Rejected: a fourth Loops row (owner); a popover for the export (one more click each time); the long result only beside the
+button (321 px would cut it before "Eject").
 
 ### 2.8 Log lines (existing lines unchanged)
 
@@ -359,23 +434,55 @@ dialog or an audio device. No `symphonia`. No task changes an existing RC-5 / RC
   `npm run check` is clean.
 - routine: no
 
-### Task 9: The button, the texts and the layout
+### Task 9: Sections and Loops at full width, two rows each
+- files: `ui/components/player/PlayerPane.svelte`, `SectionsSection.svelte`, `BpmSection.svelte`, `LoopsSection.svelte`,
+  `ControlBar.test.ts` (same folder), `ui/acceptance_player.test.ts`; `tests/gui_player_e2e.rs`,
+  `tests/gui_player_acceptance_e2e.rs`, `tests/gui_editor_e2e.rs`
+- does: the layout of 2.7 without the export button, folder button and export line; the messages and the BPM note move here.
+  No behaviour changes.
+  - Frontend tests: existing ones change only where they look for something in its old place. Add to `ControlBar.test.ts`: the
+    loading, load error and audio error texts are inside the `placeholder` box with their roles; the BPM note replaces the
+    section message and goes away again.
+  - GUI coordinates, from the table in 2.7, confirmed on a screenshot:
+    - `gui_player_e2e.rs`: the constants in the table; `wave_box` `tall` 72 becomes 18; `train_pos` for (1280, 800, shown),
+      (1024, 640, folded) and `TRAIN_OPEN_1024`, read again from the screenshots;
+    - `gui_player_acceptance_e2e.rs`: `BPM`, `SEC_CLICK`, `SEC_COUNT_IN`, `LOOP_ADD`, `MARK_END`, `LOOP_PLAY`;
+    - `gui_editor_e2e.rs`: `PLAYER_LOOP_ADD`.
+  - `player_speed` closes the training popover with a click at `WAVE_SECTION0`, which the popover now covers: click at
+    (750, 198) instead (still section 0) and correct the comment there.
+  - Layout assertions: the `loops_beside == "1"` checks in `visual_review`, `player_phase3`, `player_speed`,
+    `qa_p3_layout_never_clips_sideways`, `player_first_beat` and `assert_tuning_layout` become: `sections_w`, `loops_w` and
+    `playback_w` are equal, and `overflow` is 0. In `assert_tuning_layout` this replaces `w <= 496`. Correct the comments that
+    say "side by side". `qa_p3_layout_never_clips_sideways` also asserts `hscroll=0` for its four cases.
+  - Wide window (2.7): one GUI check at 2560x1600, tree folded: `loops_beside=1`, `overflow=0`, `hscroll=0`, plus a screenshot; and
+    one just below the measured threshold: `loops_beside=0`, no wrapped row. If the tests' private display is smaller than that,
+    give this check a larger one of its own; do not resize the display of the other tests. The button for the export is added in
+    task 10, so leave its width (To Tascam and folder, about 180 px) in the threshold already.
+- done when: in `src/calliope-gui`, `npx vitest run src/ui/components/player/ControlBar.test.ts src/ui/acceptance_player.test.ts
+  src/ui/views/PlayerView.test.ts` passes, `npm run check` is clean, `npm run build` succeeds; the binaries `gui_player_e2e` and
+  `gui_player_acceptance_e2e` and the `gui_editor_e2e` test that uses `PLAYER_LOOP_ADD` pass; the four `qa-p3-*` screenshots,
+  `player-speed-layout` and `player-training-popover` were looked at: nothing cut, no unexpected wrap at 1280x800.
+- routine: no
+
+### Task 10: The button and the texts
 - files: `ui/components/player/LoopsSection.svelte`, `ui/components/player/PlayerPane.svelte`, `ui/views/PlayerView.svelte`,
   `ui/components/export/ExportPane.svelte`, `ui/components/player/ControlBar.test.ts`, `ui/views/ExportView.test.ts`
-- does: 2.7, the `ConfirmDialog` with `confirmText(plan.path)` in `LoopsSection`, `clearLoopExport()` when `pl.trackId`
-  changes, the confirmation dropped on destroy, the attach in `PlayerView`, the two `player layout` fields. `ExportPane`: no
-  result line for a finished Tascam job. Tests:
-  - `ControlBar.test.ts`, in `describe('loops')`: disabled without a loop, without an end and while an RC-5 job runs, with the
-    titles; a click sends `prepare_loop_export {id}`; Cancel while running, a second click of a double click ignored; the
-    status priority; the result, error and folder lines in the placeholder box; the confirmation names the path; the folder
-    button; a track change clears the result. The existing status-line test passes unchanged;
+- does: To Tascam / Cancel, the folder button, the status priority and the export line of 2.7, the `ConfirmDialog` with
+  `confirmText(plan.path)` in `LoopsSection`, `clearLoopExport()` when `pl.trackId` changes, the confirmation dropped on
+  destroy, the attach in `PlayerView`, the two `player layout` fields. `ExportPane`: no result line for a finished Tascam
+  job. Tests:
+  - `ControlBar.test.ts`, in `describe('loops')`: the button is in the "Loop playback" group after Train...; disabled without
+    a loop, without an end and while an RC-5 job runs, with the titles; a click sends `prepare_loop_export {id}`; Cancel while
+    running, a second click of a double click ignored; the status priority; the result, error and folder lines in the
+    placeholder box, alone and with another message; the confirmation names the path; the folder button; a track change clears
+    the result. The existing status-line test passes unchanged;
   - `ExportView.test.ts`: a running Tascam job disables the buttons and shows its progress; a finished one shows no result
     and does not refill the Memory box.
 - done when: `npx vitest run src/ui/components/player/ControlBar.test.ts src/ui/views/ExportView.test.ts
   src/ui/views/PlayerView.test.ts` passes, `npm run check` is clean and `npm run build` succeeds.
 - routine: no
 
-### Task 10: GUI test, measurement and visual review
+### Task 11: GUI test of the export and visual review
 - files: `src/calliope-gui/tests/gui_player_e2e.rs`, `src/calliope-gui/tests/common/mod.rs`
 - does:
   - `common/mod.rs`: `start_player_with(dirs, env)`; `start_player` calls it with no extra variables.
@@ -385,28 +492,32 @@ dialog or an audio device. No `symphonia`. No task changes an existing RC-5 / RC
        `With Tempo - The Example Band - loop 1.wav` has 176400 frames, and `player transport` still says playing;
     2. Next (loop 2, Count-In on): `dialog skipped`, the file of loop 2 is longer than the loop by 117600 frames;
     3. To Tascam again: the question; Escape, the file is byte-identical;
-    4. layout with the result shown: 1280x800 `overflow=0 loops_beside=1 hscroll=0`; 1024x640 `hscroll=0`, tree shown and
-       folded; screenshots `player-tascam-1280`, `player-tascam-1024`;
+    4. layout with the result shown: 1280x800 `overflow=0 hscroll=0`, the three group widths equal and `tascam` at the y
+       of `LOOP_PLAY` (one row); 1024x640 `hscroll=0`, tree shown and folded; screenshots `player-tascam-1280`, `player-tascam-1024`;
     5. restart: no dialog for the next export (confirm Yes). Rename `MUSIC`: `dialog start kind=export-tascam`, with no
        answer left, so nothing is written;
     6. the last run uses `CALLIOPE_E2E_EXPORT_PACE` and a fresh drive: Cancel in the middle leaves `MUSIC` empty.
-  - Run the existing tests of `gui_player_e2e` and `gui_player_acceptance_e2e`: every coordinate stays as it is at 1280x800.
-    At 1024x640, and with the tree shown, the Loops group is about 14 px taller; adjust `TRAIN_OPEN_1024` / `train_pos` only
-    if a test misses.
-  - Look at the screenshots: nothing cut or overlapping in the fourth row, the long line readable up to "unplug it.", the
-    question names the file.
+  - Run the existing tests of both Player binaries: the positions of task 9 still hold with the button in place.
+  - Look at the screenshots: To Tascam on the playback row, nothing cut or overlapping, the long line readable up to
+    "unplug it.", the question names the file.
 - done when: in `src/calliope-gui`, `npm run test:gui -- -- loop_export_tascam` passes, then the two Player GUI binaries pass
   in full; the screenshots were reviewed.
 - routine: no
 
-### Task 11: Documentation
+### Task 12: Documentation
 - files: `docs/ui.md`, `docs/architecture.md`, `src/calliope-gui/README.md`
 - does:
-  - `docs/ui.md`: a `(gui-loop-export-tascam)` bullet with 2.7 as built, the texts and the measured values.
-  - `docs/architecture.md`, snapshot parts only (the decisions are already there): a component row for `src/loop_cut.rs`; the
+  - `docs/ui.md`: a `(gui-loop-export-tascam)` bullet with 2.7 as built, the texts and the measured positions. Correct what the
+    layout made wrong (`grep -n 'side by side\|loops_beside\|third Loops\|fourth row\|row 4\|third line' docs/ui.md`): the control
+    bar bullet (three full-width groups), the Sections group (two rows and the message line), the Loops group (two rows), the
+    Training button's place, the measured `player layout` line and coordinates, and the Find start / Start / Detect BPM
+    positions in the first-beat, tuning and detect bullets. Leave the Export view's "side by side" alone.
+  - `docs/architecture.md`, snapshot parts only (the decisions are already there): the frontend row's Player
+    layout (Loops under Sections, two rows each, the export button); a component row for `src/loop_cut.rs`; the
     export rules, job, audio, settings and dialog rows; the two commands; `target=tascam` and the log lines of 2.8;
     `tascam_dir` in the settings file; the Tascam path in **Exports**.
-  - `README.md`: in "## Player", right after the "Loops:" bullet, insert:
+  - `README.md`: the "Under the waveform" bullet says that Sections, Loops and Playback are stacked at full width, and "the
+    'Find start' button in the Start row" becomes "in the Sections pane". In "## Player", right after the "Loops:" bullet, insert:
 
     ```
     * "To Tascam" (Loops pane) writes the current loop to a Tascam player mounted as a USB drive, as
@@ -428,8 +539,8 @@ dialog or an audio device. No `symphonia`. No task changes an existing RC-5 / RC
 - **Acceptance (Rust, headless):** `ac_tascam_*` in `tests/acceptance_export.rs` (7), with real ffmpeg on fixture copies. The
   Tascam is a temp folder with `MUSIC/`; "unplugged" is that folder removed; "restart" is a new `SettingsStore` on the same
   file; "no dialog" is `ScriptedPicker::starts()` not growing. The current `ac_*` tests are the regression for the other exports.
-- **Frontend:** vitest with mocked IPC (8, 9). **GUI:** `loop_export_tascam` on a private display with the capture audio
-  fake (10).
+- **Frontend:** vitest with mocked IPC (8, 9, 10). **GUI:** the existing Player tests on the new layout (9) and
+  `loop_export_tascam` (11), on a private display with the capture audio fake.
 - **Not covered by a fake:** FAT itself (case-insensitive names, its character set). The rules avoid relying on the file
   system's case handling, and manual check 1 covers the rest.
 - **Whole suite**, in `src/calliope-gui`: `npm test`, then `npm run test:gui`.
@@ -456,24 +567,29 @@ older builds ignore. `track.json`, `player.json` and the server do not change.
 6. **Replace:** export the same loop again. The question names the file; No changes nothing. Remember that loop numbers follow
    the order in the track: after you add an earlier loop, "loop 2" may be another passage.
 7. **Speed:** at 70 % or with Training on, the exported file is still at the original speed.
-8. **Look:** at your usual window size nothing in the Player moved and there is no scrollbar.
+8. **Look:** Sections and Loops are now full-width, one under the other, with two rows each; To Tascam is on the Play row. At your
+   usual window size there is no scrollbar, also while a track loads, and you find every section control again (the Start
+   controls are at the right of the first row, Click and Count In at the right of the buttons). Open Train...: its panel
+   opens to the left and is fully visible.
 
 ## 7. Acceptance mapping
 
 | Criterion | Tasks | Tests |
 |---|---|---|
-| No loop or no end: disabled | 1, 9 | `player_tests` refusals; `ControlBar.test.ts` |
-| Bars 17 to 25, Count-In off: one float stereo 44.1 kHz WAV, exact length and audio | 1, 3, 4, 7, 10 | `loop_cut` (exactly these bars); `export_audio` slices; `ac_tascam` 1, 4; GUI 1 |
-| Count-In on: the Player's count-in, then the same audio | 1, 3, 7, 10 | `loop_cut` clicks; `export_audio`; `ac_tascam` 2; GUI 2 |
+| No loop or no end: disabled | 1, 10 | `player_tests` refusals; `ControlBar.test.ts` |
+| Bars 17 to 25, Count-In off: one float stereo 44.1 kHz WAV, exact length and audio | 1, 3, 4, 7, 11 | `loop_cut` (exactly these bars); `export_audio` slices; `ac_tascam` 1, 4; GUI 1 |
+| Count-In on: the Player's count-in, then the same audio | 1, 3, 7, 11 | `loop_cut` clicks; `export_audio`; `ac_tascam` 2; GUI 2 |
 | 70 % speed or Training: same file | 1, 7 | `player_tests`; `ac_tascam` 3 |
 | `music` or no `MUSIC`: refused, nothing created | 2, 4, 7 | `has_music`; `check_tascam_base`; `ac_tascam` 5 |
-| Next export, also after a restart: no dialog | 2, 5, 7, 10 | `export_ipc`; `ac_tascam` 6; GUI 2, 5 |
-| Remembered folder gone: dialog | 5, 7, 10 | `export_ipc`; `ac_tascam` 6; GUI 5 |
-| File exists: the question names it, No keeps it byte-identical | 4, 7, 8, 9, 10 | `export_job`; `ac_tascam` 7; vitest; GUI 3 |
-| Two loops: two files with the title | 1, 2, 7, 10 | names; `ac_tascam` 6; GUI 1, 2 |
+| Next export, also after a restart: no dialog | 2, 5, 7, 11 | `export_ipc`; `ac_tascam` 6; GUI 2, 5 |
+| Remembered folder gone: dialog | 5, 7, 11 | `export_ipc`; `ac_tascam` 6; GUI 5 |
+| File exists: the question names it, No keeps it byte-identical | 4, 7, 8, 10, 11 | `export_job`; `ac_tascam` 7; vitest; GUI 3 |
+| Two loops: two files with the title | 1, 2, 7, 11 | names; `ac_tascam` 6; GUI 1, 2 |
 | `/`, `:`, `?` in the title: valid FAT name | 2, 7 | `tascam_file_name`; `ac_tascam` 8 |
-| Cancelled: no file, no new folder | 3, 4, 7, 10 | `export_job`; `ac_tascam` 9; GUI 6 |
-| 1280x800 no scrollbar; 1024x640 no horizontal scroll | 9, 10 | GUI 4 (`player layout`) |
+| Cancelled: no file, no new folder | 3, 4, 7, 11 | `export_job`; `ac_tascam` 9; GUI 6 |
+| 1280x800 no scrollbar; 1024x640 no horizontal scroll | 9, 11 | the layout checks of the existing Player GUI tests; GUI 4 (`player layout`) |
+
+Requirements 1 and 12 (To Tascam on the playback row, Loops in two rows): `ControlBar.test.ts` (10), GUI 4 (11).
 
 Requirement 11 (playback goes on, the Export view and the stored loops unchanged): GUI 1, `ExportView.test.ts`, the
 unchanged existing export tests, and `track.json` byte-identical in task 5.
@@ -485,4 +601,6 @@ None. Decided here; the owner can overrule any of them:
 - **A few frames at the very end of a resampled track** may be missing rather than padded with silence (2.3).
 - **The full result** shows in the tablature placeholder box, a short one beside the button. When `gui-tablatures` fills that
   box, the messages need a new place, as the `player.json` messages do.
+- **Sections is reflowed too** (2.7): without it, two full-width Loops rows scroll by about 91 px at 1280x800. The tablature
+  placeholder shrinks from about 110 to 57 px.
 - **The Export view** shows a running Tascam export, because there is one export slot, but not its result.

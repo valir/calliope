@@ -60,7 +60,8 @@ so that short passages can be practised there.
 12. **Layout:** the Loops group is reorganised from three rows into two wider
     rows, the second being the playback row with "To Tascam". At 1280x800 the
     Player has no scrollbar; at 1024x640 it never scrolls horizontally (the rows
-    may wrap there).
+    may wrap there). In a window wide enough for both, Sections and Loops sit
+    side by side again, each still on two rows.
 
 ## Constraints
 <!-- Language/framework, libraries allowed or forbidden, performance, platforms,
