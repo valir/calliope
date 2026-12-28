@@ -444,7 +444,7 @@ fn ac_track_without_tempo_is_not_exportable() {
     assert!(!i.available && i.count_in.is_none());
     assert_eq!(i.reason.as_deref(), Some(NO_TEMPO_REASON));
     let base = e.rc5("rc5");
-    for t in [rc5("7"), TargetReq::Mp3, TargetReq::Ogg] {
+    for t in [rc5("7"), TargetReq::Mp3, TargetReq::Ogg, TargetReq::Tascam] {
         assert_eq!(e.prepare(410, t).unwrap_err(), NO_TEMPO_REASON);
     }
     assert!(e.picker.starts().is_empty());
@@ -4059,6 +4059,13 @@ fn ac_tascam_track_file_is_the_rc5_file_at_its_path() {
             format!("{album}/First Beat/Noisy Intro.wav"),
         ]
     );
+    let recorded = exports_of(&e, 401);
+    assert_eq!(
+        recorded.rc5.map(|r| r.memory),
+        Some(1),
+        "the RC-5 entry stays"
+    );
+    assert_eq!(recorded.tascam.map(|t| t.path).as_deref(), Some(TRACK_401));
     // The audio before the set first beat is left out.
     let (_, l, r) = read_wav(&drive.join(format!("{album}/First Beat/Noisy Intro.wav")));
     assert_lead_then_audio(&l, &r, &noisy_original(&e), 52920, 22050);
@@ -4213,11 +4220,13 @@ fn ac_tascam_track_overwrite_needs_confirmation() {
     read_wav(&file);
 }
 
-/// A drive with only `MUSIC`, and one where the band's folder is there already (empty).
+/// A drive with only `MUSIC`, and one where the band's folder is there already, with a file in it.
 fn drives_without_and_with_band(e: &Env) -> [PathBuf; 2] {
     let empty = e.tascam("empty");
     let used = e.tascam("used");
-    std::fs::create_dir_all(used.join("MUSIC/backing").join(BAND)).unwrap();
+    let band = used.join("MUSIC/backing").join(BAND);
+    std::fs::create_dir_all(&band).unwrap();
+    std::fs::write(band.join("keep.wav"), b"mine").unwrap();
     [empty, used]
 }
 
@@ -4347,4 +4356,187 @@ fn ac_tascam_track_is_recorded_and_a_loop_export_leaves_the_record_alone() {
     let json = std::fs::read(track_json(&e, 401)).unwrap();
     e.export_loop(401, &drive);
     assert!(std::fs::read(track_json(&e, 401)).unwrap() == json);
+}
+
+#[test]
+fn ac_tascam_track_hostile_names_and_numbers() {
+    use serde_json::Value;
+    let mut e = Env::new();
+    let drive = e.tascam("drive");
+    let fallback = id(401);
+    let long_band = "B".repeat(200);
+    let long_album = "é".repeat(100);
+    let long_title = "\u{1F3B8}".repeat(40);
+    let long_path = format!(
+        "{}/{}/09 - {}",
+        "B".repeat(75),
+        "é".repeat(37),
+        "\u{1F3B8}".repeat(18)
+    );
+    let id_path = format!("Unknown band/{fallback}");
+    // (band, album, title, number, the path below MUSIC/backing without ".wav")
+    let cases: Vec<(&str, &str, &str, Value, &str)> = vec![
+        // Diacritics, composed and decomposed, are kept as they are. 0 is no number (1..9999).
+        (
+            "Mot\u{f6}rhead",
+            "\u{dc}ber",
+            "Se\u{f1}or",
+            0.into(),
+            "Mot\u{f6}rhead/\u{dc}ber/Se\u{f1}or",
+        ),
+        (
+            "Moto\u{308}rhead",
+            "U\u{308}ber",
+            "Sen\u{303}or",
+            10.into(),
+            "Moto\u{308}rhead/U\u{308}ber/10 - Sen\u{303}or",
+        ),
+        (
+            "\u{1F941} Band",
+            "Live \u{1F525}",
+            "\u{1F3B8} Solo",
+            100.into(),
+            "\u{1F941} Band/Live \u{1F525}/100 - \u{1F3B8} Solo",
+        ),
+        (&long_band, &long_album, &long_title, 9.into(), &long_path),
+        ("???", "***", "|||", 1.into(), "___/___/01 - ___"),
+        // Only dots and spaces: no band, no album (so no number), no title.
+        (" . . ", "...", " .. ", 7.into(), &id_path),
+        ("CON", "nul", "Lpt1.x", 2.into(), "CON_/nul_/02 - Lpt1_.x"),
+        ("..", "..", "..\\..\\x", Value::Null, "Unknown band/_.._x"),
+        ("", "", "Nothing", Value::Null, "Unknown band/Nothing"),
+    ];
+    let mut want = Vec::new();
+    for (band, album, title, number, path) in cases {
+        set_text(&mut e, 401, "band", band);
+        set_text(&mut e, 401, "album", album);
+        set_text(&mut e, 401, "title", title);
+        set_text(&mut e, 401, "position", number);
+        let want_file = format!("MUSIC/backing/{path}.wav");
+        let file = e.export_track(401, &drive);
+        assert_eq!(file, drive.join(&want_file), "{band:?} {album:?} {title:?}");
+        read_wav(&file);
+        assert_eq!(
+            exports_of(&e, 401).tascam.map(|t| t.path),
+            Some(want_file.clone())
+        );
+        want.push(want_file);
+    }
+    want.sort();
+    let mut got = files(&drive);
+    got.sort();
+    assert_eq!(got, want, "nothing else, and no part file, is left");
+    for path in tree(&drive).into_keys() {
+        for part in path.split('/') {
+            assert!(part.encode_utf16().count() <= 255 && part != ".." && !part.is_empty());
+        }
+    }
+    assert!(tree(&e.home).into_keys().all(|p| p.starts_with("drive")));
+}
+
+#[test]
+fn ac_tascam_track_existing_folders_in_another_case_and_files_in_the_way() {
+    let e = Env::new();
+    let drive = e.tascam("drive");
+    let album = drive.join("MUSIC/BACKING/the example band/EXPORT TESTS");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("keep.wav"), b"mine").unwrap();
+    assert_eq!(e.export_track(401, &drive), album.join("03 - Stem Mix.wav"));
+    assert_eq!(std::fs::read(album.join("keep.wav")).unwrap(), b"mine");
+    assert_eq!(files(&drive).len(), 2);
+    assert_eq!(tree(&drive).len(), 6, "no second folder in another case");
+
+    // A file where a folder is needed, or a folder where the file goes: refused, nothing changes.
+    let band = format!("MUSIC/backing/{BAND}");
+    for (name, path, is_dir) in [
+        ("backing-is-a-file", "MUSIC/backing".to_string(), false),
+        ("band-is-a-file", band.clone(), false),
+        ("album-is-a-file", format!("{band}/Export Tests"), false),
+        ("target-is-a-folder", TRACK_401.to_string(), true),
+    ] {
+        let drive = e.tascam(name);
+        let p = drive.join(path);
+        if is_dir {
+            std::fs::create_dir_all(&p).unwrap();
+        } else {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"mine").unwrap();
+        }
+        let before = tree(&drive);
+        let _ = std::fs::remove_file(&e.settings_file);
+        e.answer(&TargetReq::Tascam, &drive);
+        let err = e.prepare(401, TargetReq::Tascam).unwrap_err();
+        assert!(err.contains("folder"), "{name}: {err}");
+        assert!(tree(&drive) == before, "{name} changed");
+    }
+}
+
+#[test]
+fn ac_tascam_track_music_as_a_file_and_the_repository_are_refused() {
+    let mut e = Env::new();
+    let file = e.folder("music-file");
+    std::fs::write(file.join("MUSIC"), b"mine").unwrap();
+    let inside = e.repo.join("drive");
+    std::fs::create_dir_all(inside.join("MUSIC")).unwrap();
+    std::fs::create_dir(e.repo.join("MUSIC")).unwrap();
+    e.before = tree(&e.repo);
+    let no_music = format!(
+        "No MUSIC folder (all capitals) in {}: is the Tascam mounted?",
+        file.display()
+    );
+    let in_repo = "Cannot export into the repository folder".to_string();
+    for (base, why) in [
+        (file.clone(), no_music),
+        (e.repo.clone(), in_repo.clone()),
+        (inside, in_repo),
+    ] {
+        e.answer(&TargetReq::Tascam, &base);
+        assert_eq!(e.prepare(401, TargetReq::Tascam).unwrap_err(), why);
+        assert_eq!(e.settings().get().tascam_dir, None);
+    }
+    assert_eq!(std::fs::read(file.join("MUSIC")).unwrap(), b"mine");
+    e.repo_unchanged();
+}
+
+#[test]
+fn ac_tascam_track_drive_removed_before_or_during_the_export() {
+    let e = Env::with(ExportState::new(Box::new(real_tools)).with_pace(5.0));
+    // Removed between the plan and the start: `MUSIC` is not made again.
+    let drive = e.tascam("drive");
+    e.answer(&TargetReq::Tascam, &drive);
+    let plan = e.prepare(401, TargetReq::Tascam).unwrap().unwrap();
+    std::fs::remove_dir_all(&drive).unwrap();
+    let err = e.start(&plan.token, false).unwrap_err();
+    assert!(err.contains("not an existing folder"), "{err}");
+    assert!(!drive.exists());
+    // Removed while the file is written: the job fails and nothing comes back.
+    let drive = e.tascam("other");
+    let _ = std::fs::remove_file(&e.settings_file);
+    e.answer(&TargetReq::Tascam, &drive);
+    let plan = e.prepare(401, TargetReq::Tascam).unwrap().unwrap();
+    e.start(&plan.token, false).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    std::fs::remove_dir_all(&drive).unwrap();
+    let s = e.wait();
+    assert_eq!(s.phase, ExportPhase::Failed, "{s:?}");
+    assert!(!drive.exists());
+    e.repo_unchanged();
+}
+
+#[test]
+fn ac_tascam_track_cancel_while_replacing_keeps_the_old_file() {
+    let e = Env::with(ExportState::new(Box::new(real_tools)).with_pace(5.0));
+    let drive = e.tascam("drive");
+    let file = drive.join(TRACK_401);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"old").unwrap();
+    let before = tree(&drive);
+    e.answer(&TargetReq::Tascam, &drive);
+    let plan = e.prepare(401, TargetReq::Tascam).unwrap().unwrap();
+    let snap = e.start(&plan.token, true).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(e.export.cancel(&snap.job).is_some());
+    assert_eq!(e.wait().phase, ExportPhase::Cancelled);
+    assert!(tree(&drive) == before);
+    e.repo_unchanged();
 }
