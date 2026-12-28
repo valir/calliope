@@ -217,23 +217,28 @@ pub fn has_music(base: &Path) -> bool {
     entries(base).any(|(name, path)| name == "MUSIC" && path.is_dir())
 }
 
-/// The folder the loops are written to: the entry of `<base>/MUSIC` named `practice`, else a
-/// folder of that name in another case (the first by name), else `<base>/MUSIC/practice`.
-pub fn practice_dir(base: &Path) -> PathBuf {
-    let music = base.join("MUSIC");
+/// The entry of `parent` named exactly `name`, else a folder of that name in another case (the
+/// first by name), else `parent/name`. FAT ignores case, so an existing folder is reused.
+pub fn child_dir(parent: &Path, name: &str) -> PathBuf {
+    let lower = name.to_lowercase();
     let mut other_case = None;
-    for (name, path) in entries(&music) {
-        if name == "practice" {
+    for (found, path) in entries(parent) {
+        if found == name {
             return path;
         }
-        if name.eq_ignore_ascii_case("practice")
+        if found.to_str().is_some_and(|f| f.to_lowercase() == lower)
             && path.is_dir()
             && other_case.as_ref().is_none_or(|o| path < *o)
         {
             other_case = Some(path);
         }
     }
-    other_case.unwrap_or_else(|| music.join("practice"))
+    other_case.unwrap_or_else(|| parent.join(name))
+}
+
+/// The folder the loops are written to: `<base>/MUSIC/practice`, found as by [`child_dir`].
+pub fn practice_dir(base: &Path) -> PathBuf {
+    child_dir(&base.join("MUSIC"), "practice")
 }
 
 /// `<Title> - <Band> - loop <n>.wav`, the only place that knows the name of a loop file. Title
@@ -303,6 +308,34 @@ pub fn fat_name(s: &str) -> String {
         out.insert(at, '_');
     }
     out
+}
+
+/// `<base>/MUSIC/backing/<Band>/<Album>/<NN - Title>.wav`, the only place that knows where a
+/// whole track goes (gui-export-tascam, plan section 2.3). Folders are found as by [`child_dir`].
+/// Without an album there is no album folder and no number.
+pub fn tascam_track_target(base: &Path, t: &TrackRecord) -> PathBuf {
+    let backing = child_dir(&base.join("MUSIC"), "backing");
+    let band = fat_name(&t.band);
+    let mut dir = child_dir(
+        &backing,
+        if band.is_empty() {
+            "Unknown band"
+        } else {
+            &band
+        },
+    );
+    let mut title = fat_name(&t.title);
+    if title.is_empty() {
+        title = fat_name(&t.id);
+    }
+    let album = fat_name(&t.album);
+    if !album.is_empty() {
+        dir = child_dir(&dir, &album);
+        if let Some(n) = t.position {
+            title = format!("{n:02} - {title}");
+        }
+    }
+    dir.join(format!("{title}.wav"))
 }
 
 // ---- 2.4: ffprobe, output format, tags, encoders ----
@@ -734,6 +767,105 @@ mod tests {
         }
         // 300 bytes: cut to 75 at most, between two characters.
         assert_eq!(fat_name(&"é".repeat(150)), "é".repeat(37));
+    }
+
+    #[test]
+    fn tascam_track_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let backing = d.path().join("MUSIC/backing");
+        let check = |edit: &dyn Fn(&mut TrackRecord), want: &str| {
+            let mut t = rec(TrackType::Stem);
+            edit(&mut t);
+            assert_eq!(
+                tascam_track_target(d.path(), &t),
+                backing.join(want),
+                "{want}"
+            );
+        };
+        let album = "The Example Band/Export Tests";
+        check(
+            &|t| t.position = Some(3),
+            &format!("{album}/03 - Stem Mix.wav"),
+        );
+        check(
+            &|t| t.position = Some(100),
+            &format!("{album}/100 - Stem Mix.wav"),
+        );
+        check(&|_| {}, &format!("{album}/Stem Mix.wav"));
+        for none in ["", "..."] {
+            check(
+                &|t| {
+                    t.album = none.into();
+                    t.position = Some(3);
+                },
+                "The Example Band/Stem Mix.wav",
+            );
+        }
+        for none in ["", ".."] {
+            check(
+                &|t| t.band = none.into(),
+                "Unknown band/Export Tests/Stem Mix.wav",
+            );
+        }
+        check(
+            &|t| t.title = String::new(),
+            &format!("{album}/0199c0a0-0000-7000-8000-000000000401.wav"),
+        );
+        check(&|t| t.title = "Con".into(), &format!("{album}/Con_.wav"));
+    }
+
+    #[test]
+    fn tascam_track_path_stays_below_backing() {
+        let d = tempfile::tempdir().unwrap();
+        let mut t = rec(TrackType::Stem);
+        t.band = "../x".into();
+        t.album = "a/b".into();
+        t.title = "c:d?".into();
+        let path = tascam_track_target(d.path(), &t);
+        let below = path.strip_prefix(d.path().join("MUSIC/backing")).unwrap();
+        assert_eq!(below.components().count(), 3, "{below:?}");
+        assert!(
+            below
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "{below:?}"
+        );
+        assert_eq!(below, Path::new("_x/a_b/c_d_.wav"));
+    }
+
+    #[test]
+    fn tascam_track_reuses_folders_in_another_case() {
+        let d = tempfile::tempdir().unwrap();
+        let music = d.path().join("MUSIC");
+        let mut t = rec(TrackType::Stem);
+        let other = music.join("BACKING/the example band/EXPORT TESTS");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(
+            tascam_track_target(d.path(), &t),
+            other.join("Stem Mix.wav")
+        );
+        // The exact name wins at each level.
+        let exact = music.join("backing/The Example Band/Export Tests");
+        std::fs::create_dir_all(&exact).unwrap();
+        assert_eq!(
+            tascam_track_target(d.path(), &t),
+            exact.join("Stem Mix.wav")
+        );
+        // Not only ASCII case.
+        t.band = "Motörhead".into();
+        let upper = music.join("backing/MOTÖRHEAD");
+        std::fs::create_dir(&upper).unwrap();
+        assert_eq!(
+            tascam_track_target(d.path(), &t),
+            upper.join("Export Tests/Stem Mix.wav")
+        );
+        // A file in another case is not used.
+        t.band = "Band".into();
+        std::fs::write(music.join("backing/BAND"), "x").unwrap();
+        assert_eq!(
+            tascam_track_target(d.path(), &t),
+            music.join("backing/Band/Export Tests/Stem Mix.wav")
+        );
     }
 
     #[test]
