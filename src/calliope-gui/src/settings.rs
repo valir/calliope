@@ -35,6 +35,9 @@ pub struct Settings {
     pub rc500_dir: Option<PathBuf>,
     /// RC-500 memory of the last successful export (1..=99); the next one suggests it plus one.
     pub rc500_memory: Option<u8>,
+    /// Root of the Tascam drive chosen last (the loop export uses it without a dialog while it
+    /// still holds `MUSIC`); `None` = none yet.
+    pub tascam_dir: Option<PathBuf>,
 }
 
 /// Longest accepted `edge_ai_url`.
@@ -192,6 +195,7 @@ pub fn load(path: &Path) -> Settings {
         ("rc5_dir", &mut s.rc5_dir),
         ("rc500_dir", &mut s.rc500_dir),
         ("export_dir", &mut s.export_dir),
+        ("tascam_dir", &mut s.tascam_dir),
     ] {
         match obj.get(key) {
             None | Some(serde_json::Value::Null) => {}
@@ -342,6 +346,15 @@ impl SettingsStore {
         *cur = next.clone();
         Ok(next)
     }
+
+    pub fn set_tascam_dir(&self, dir: Option<PathBuf>) -> std::io::Result<Settings> {
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = cur.clone();
+        next.tascam_dir = dir;
+        save(&self.path, &next)?;
+        *cur = next.clone();
+        Ok(next)
+    }
 }
 
 #[cfg(test)]
@@ -364,7 +377,7 @@ mod tests {
     fn json_shape() {
         assert_eq!(
             serde_json::to_string(&light()).unwrap(),
-            r#"{"theme":"light","repository_root":null,"edge_ai_url":null,"keep_original":false,"last_import_dir":null,"rc5_dir":null,"export_dir":null,"rc5_memory":null,"rc500_dir":null,"rc500_memory":null}"#
+            r#"{"theme":"light","repository_root":null,"edge_ai_url":null,"keep_original":false,"last_import_dir":null,"rc5_dir":null,"export_dir":null,"rc5_memory":null,"rc500_dir":null,"rc500_memory":null,"tascam_dir":null}"#
         );
         let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(s, light());
@@ -588,6 +601,7 @@ mod tests {
         let s = Settings {
             rc500_dir: Some(PathBuf::from("/media/RC-500")),
             rc500_memory: Some(7),
+            tascam_dir: Some(PathBuf::from("/media/DR-05XP")),
             ..Settings::default()
         };
         save(&p, &s).unwrap();
@@ -602,6 +616,10 @@ mod tests {
         }
         std::fs::write(&p, r#"{"theme":"light","rc500_dir":5}"#).unwrap();
         assert_eq!(load(&p), light());
+        for dir in [r#""rel""#, "5"] {
+            std::fs::write(&p, format!(r#"{{"theme":"light","tascam_dir":{dir}}}"#)).unwrap();
+            assert_eq!(load(&p), light(), "{dir}");
+        }
 
         let q = d.path().join("cfg/s.json");
         let store = SettingsStore::open(q.clone());
@@ -609,12 +627,19 @@ mod tests {
         store.set_rc5_memory(Some(3)).unwrap();
         store.set_rc500_dir(Some(PathBuf::from("/a"))).unwrap();
         store.set_rc500_memory(Some(99)).unwrap();
+        store.set_tascam_dir(Some(PathBuf::from("/t"))).unwrap();
         let g = SettingsStore::open(q.clone()).get();
         assert_eq!(
             (g.rc500_dir, g.rc500_memory, g.rc5_dir, g.rc5_memory),
             (Some("/a".into()), Some(99), Some("/r5".into()), Some(3)),
             "the two devices are independent"
         );
+        assert_eq!(
+            (g.tascam_dir, g.export_dir),
+            (Some("/t".into()), None),
+            "the Tascam folder is its own"
+        );
+        store.set_tascam_dir(None).unwrap();
         store.set_rc500_dir(None).unwrap();
         store.set_rc500_memory(None).unwrap();
         let g = SettingsStore::open(q.clone()).get();

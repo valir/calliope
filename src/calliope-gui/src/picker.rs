@@ -21,6 +21,7 @@ pub enum DialogKind {
     ExportRc5,
     ExportRc500,
     ExportAudio,
+    ExportTascam,
 }
 
 impl DialogKind {
@@ -37,6 +38,7 @@ impl DialogKind {
             DialogKind::ExportRc5 => "export-rc5",
             DialogKind::ExportRc500 => "export-rc500",
             DialogKind::ExportAudio => "export-audio",
+            DialogKind::ExportTascam => "export-tascam",
         }
     }
 
@@ -53,6 +55,7 @@ impl DialogKind {
             DialogKind::ExportRc5,
             DialogKind::ExportRc500,
             DialogKind::ExportAudio,
+            DialogKind::ExportTascam,
         ]
         .into_iter()
         .find(|k| k.as_str() == s)
@@ -419,7 +422,11 @@ mod tests {
     fn scripted_answers_the_rc500_kind_only() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("answers");
-        std::fs::write(&f, "export-rc500 /tmp/x\nexport-rc5 /tmp/y\n").unwrap();
+        std::fs::write(
+            &f,
+            "export-rc500 /tmp/x\nexport-rc5 /tmp/y\nexport-tascam /tmp/t\n",
+        )
+        .unwrap();
         let p = ScriptedPicker::new(f);
         let folder = |kind| FolderReq {
             kind,
@@ -433,6 +440,11 @@ mod tests {
         );
         // an `export-rc5` line does not answer an RC-500 request (script mismatch)
         assert_eq!(p.pick_folder(&folder(DialogKind::ExportRc500)), None);
+        assert_eq!(DialogKind::ExportTascam.as_str(), "export-tascam");
+        assert_eq!(
+            p.pick_folder(&folder(DialogKind::ExportTascam)),
+            Some("/tmp/t".into())
+        );
     }
 
     #[test]

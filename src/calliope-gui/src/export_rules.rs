@@ -190,6 +190,57 @@ pub fn file_name(band: &str, title: &str, ext: &str, fallback: &str) -> String {
     format!("{stem}.{ext}")
 }
 
+// ---- the Tascam: drive folders and file name (gui-loop-export-tascam, plan section 2.4) ----
+
+/// The entries of `dir` with their names; empty when it cannot be listed.
+fn entries(dir: &Path) -> impl Iterator<Item = (std::ffi::OsString, PathBuf)> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| (e.file_name(), e.path()))
+}
+
+/// True when `base` has a folder named exactly `MUSIC`. The folder is listed, because FAT
+/// ignores case and `join("MUSIC").is_dir()` would accept `music` there.
+pub fn has_music(base: &Path) -> bool {
+    entries(base).any(|(name, path)| name == "MUSIC" && path.is_dir())
+}
+
+/// The folder the loops are written to: the entry of `<base>/MUSIC` named `practice`, else a
+/// folder of that name in another case (the first by name), else `<base>/MUSIC/practice`.
+pub fn practice_dir(base: &Path) -> PathBuf {
+    let music = base.join("MUSIC");
+    let mut other_case = None;
+    for (name, path) in entries(&music) {
+        if name == "practice" {
+            return path;
+        }
+        if name.eq_ignore_ascii_case("practice")
+            && path.is_dir()
+            && other_case.as_ref().is_none_or(|o| path < *o)
+        {
+            other_case = Some(path);
+        }
+    }
+    other_case.unwrap_or_else(|| music.join("practice"))
+}
+
+/// `<Title> - <Band> - loop <n>.wav`, the only place that knows the name of a loop file. Title
+/// and band are made safe for FAT and cut like the parts of an export folder name; an empty one
+/// is left out, and `fallback` (the track id) is used when both are. The loop number is added
+/// after the cut, so two loops of a track never share a name.
+pub fn tascam_file_name(title: &str, band: &str, number: usize, fallback: &str) -> String {
+    let parts: Vec<String> = [title, band]
+        .iter()
+        .map(|p| sanitize_component(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let joined = parts.join(" - ");
+    let stem = if joined.is_empty() { fallback } else { &joined };
+    format!("{stem} - loop {number}.wav")
+}
+
 // ---- 2.4: ffprobe, output format, tags, encoders ----
 
 #[derive(Debug, Clone, PartialEq)]
@@ -529,6 +580,57 @@ mod tests {
         );
         let long = file_name(&"é".repeat(120), &"ü".repeat(120), "mp3", "id");
         assert!(long.strip_suffix(".mp3").unwrap().len() <= 240);
+    }
+
+    #[test]
+    fn music_folder_is_matched_by_exact_name() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!has_music(d.path()), "nothing there");
+        assert!(!has_music(&d.path().join("gone")));
+        for (name, ok) in [("music", false), ("Music", false), ("MUSIC", true)] {
+            let base = d.path().join(format!("base-{name}"));
+            std::fs::create_dir_all(base.join(name)).unwrap();
+            assert_eq!(has_music(&base), ok, "{name}");
+        }
+        std::fs::write(d.path().join("MUSIC"), "x").unwrap();
+        assert!(!has_music(d.path()), "a file is not the folder");
+    }
+
+    #[test]
+    fn practice_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let music = d.path().join("MUSIC");
+        let practice = music.join("practice");
+        let upper = music.join("PRACTICE");
+        assert_eq!(practice_dir(d.path()), practice, "no MUSIC");
+        std::fs::create_dir(&music).unwrap();
+        assert_eq!(practice_dir(d.path()), practice, "not there yet");
+        std::fs::create_dir(&upper).unwrap();
+        assert_eq!(practice_dir(d.path()), upper);
+        std::fs::create_dir(&practice).unwrap();
+        assert_eq!(practice_dir(d.path()), practice, "the exact name wins");
+        std::fs::remove_dir(&practice).unwrap();
+        std::fs::remove_dir(&upper).unwrap();
+        std::fs::write(&practice, "x").unwrap();
+        assert_eq!(practice_dir(d.path()), practice, "a file: refused later");
+    }
+
+    #[test]
+    fn tascam_file_names() {
+        let name = |t: &str, b: &str, n| tascam_file_name(t, b, n, "0199-id");
+        assert_eq!(name("Song", "Band", 3), "Song - Band - loop 3.wav");
+        assert_eq!(name("Song", "", 3), "Song - loop 3.wav");
+        assert_eq!(name("", "Band", 1), "Band - loop 1.wav");
+        assert_eq!(
+            name("Song", "AC/DC: live?", 1),
+            "Song - AC_DC_ live_ - loop 1.wav"
+        );
+        assert_eq!(name("  ", "...", 2), "0199-id - loop 2.wav");
+        let long = "é".repeat(150); // 300 bytes
+        let (a, b) = (name(&long, &long, 12), name(&long, &long, 13));
+        assert!(a.ends_with(" - loop 12.wav"), "{a}");
+        assert_ne!(a, b);
+        assert!(a.len() <= 200 && a.starts_with('é'), "{}", a.len());
     }
 
     #[test]
