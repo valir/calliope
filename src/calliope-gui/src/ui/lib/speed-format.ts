@@ -28,3 +28,6 @@ export function parseTrainingField(text: string, min: number, max: number): numb
   const v = Number(text);
   return v >= min && v <= max ? v : null;
 }
+
+/** The training plan of a loop that has none yet. */
+export const DEFAULT_TRAINING = { on: false, start: 70, end: 100, step: 5, repeats: 2 };

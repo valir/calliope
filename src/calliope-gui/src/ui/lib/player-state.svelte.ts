@@ -433,6 +433,12 @@ export async function toStart(): Promise<void> {
   await transportCall('player_jump', (id) => playerJump(id, 0, false), (t) => `player to-start position=${t.position_ms}`);
 }
 
+/** Stop: pause (also ending a loop run or a count-in), then To start. */
+export async function stop(): Promise<void> {
+  await transportCall('player_pause', playerPause, (t) => `player pause position=${t.position_ms}`);
+  await toStart();
+}
+
 /** A waveform click: an instant jump to the beat nearest to `ms`. */
 export async function seekClick(ms: number): Promise<void> {
   await transportCall(

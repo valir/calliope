@@ -239,6 +239,18 @@ describe('Training popover', () => {
     await waitFor(() => expect(logs().some((m) => m.startsWith('player training-popover open loop=0 rect='))).toBe(true));
   });
 
+  it('closed with the mouse it gives the focus away, closed with a key it goes back to Train', async () => {
+    await open(withTempo());
+    for (const [detail, back] of [[0, true], [1, false], [0, true]] as const) {
+      await openPopover();
+      await fireEvent.click(closeBtn(), { detail });
+      await waitFor(() => expect(dialog()).toBeNull());
+      await flush();
+      expect(document.activeElement === trainBtn(), `detail ${detail}`).toBe(back);
+      (document.activeElement as HTMLElement).blur();
+    }
+  });
+
   it('typed values commit on Enter or on leaving; 0 in Step is refused with the message', async () => {
     await open(withTempo());
     await openPopover();

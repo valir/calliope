@@ -426,7 +426,7 @@
         onlabel?.(sel);
         return;
       }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (e.key === 'Delete') {
         e.preventDefault();
         onremove?.(sel);
         return;

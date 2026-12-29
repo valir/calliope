@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
@@ -7,6 +9,9 @@ import SettingsView from './SettingsView.svelte';
 import SourceSelect from '../components/player/SourceSelect.svelte';
 import { lib, resetLibrary } from '$lib/library-state.svelte';
 import { pl, resetPlayer } from '$lib/player-state.svelte';
+import { ui } from '$lib/app-state.svelte';
+import { PLAYER_KEYS } from '$lib/player-keys';
+import { resetTab, tab, tabRows } from '$lib/tab-state.svelte';
 import { FIXTURE_TRACKS, PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
 import type { Channel } from '@tauri-apps/api/core';
 import type { PlayerEvent, PlayerLoop, PlayerSnapshot, PlayerTransport } from '$lib/ipc';
@@ -173,16 +178,18 @@ describe('Player keyboard shortcuts', () => {
     await waitFor(() => expect(pl.status).toBe('active'));
   });
 
-  it('Space toggles play only outside fields, sliders, buttons, the select and the tree', async () => {
+  it('Space toggles play outside fields, buttons and the select, also on a slider and the tree', async () => {
     await open([complete]);
     await key({ code: 'Space', key: ' ' });
     expect(of('player_play')).toHaveLength(1);
     await key({ code: 'Space', key: ' ' }, screen.getByRole('textbox', { name: 'BPM' }));
-    await key({ code: 'Space', key: ' ' }, screen.getByTestId('loop-slider'));
     await key({ code: 'Space', key: ' ' }, screen.getByRole('button', { name: 'Prev' }));
-    await key({ code: 'Space', key: ' ' }, screen.getByTestId('source-select'));
+    await key({ code: 'Space', key: ' ' }, screen.getByTestId('loop-slider'));
     await key({ code: 'Space', key: ' ' }, screen.getAllByRole('treeitem')[0]);
-    expect(of('player_play')).toHaveLength(1);
+    expect(of('player_play')).toHaveLength(3);
+    // Last: Space opens the list, which then keeps every key.
+    await key({ code: 'Space', key: ' ' }, screen.getByTestId('source-select'));
+    expect(of('player_play')).toHaveLength(3);
     expect(of('player_pause')).toHaveLength(0);
   });
 
@@ -259,5 +266,265 @@ describe('Player keyboard shortcuts', () => {
     await key({ code: 'KeyL', key: 'l', ctrlKey: true }, screen.getByRole('textbox', { name: 'BPM' }));
     expect(screen.getByTestId('tree-rail')).toBeTruthy();
     expect(of('player_loop')).toHaveLength(0);
+  });
+});
+
+describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
+  const idle: PlayerTransport = {
+    playing: false, counting_in: false, resume_pending: false, position_ms: 0, loop_playing: false, bpm: 0, played_bpm: 0, speed_pct: 80, tempo_index: 0, training: null,
+  };
+  const loop: PlayerLoop = {
+    id: 'l1', start: { tick: 64 }, end: { tick: 192 }, start_ms: 2000, end_ms: 10000, repeat: false, count_in: false, training: { on: false, start: 70, end: 100, step: 5, repeats: 2 },
+  };
+  const track = { ...practice, tablatures: ['band.gp'] };
+  const bytes = () =>
+    new Uint8Array(readFileSync(resolve(import.meta.dirname, '../../../tests/fixtures/tablature/band.gp'))).buffer;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const realObserver = globalThis.ResizeObserver;
+  const realContext = HTMLCanvasElement.prototype.getContext;
+
+  let calls: [string, Record<string, unknown>][];
+  const names = () => calls.map((c) => c[0]).filter((c) => /^player_(play|pause|jump|skip|tempo|loop)$/.test(c));
+  const actions = (cmd: string) => calls.filter((c) => c[0] === cmd).map((c) => c[1].action);
+
+  beforeAll(() => {
+    // jsdom has no layout: the box's area gets a size.
+    globalThis.ResizeObserver = class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(el: Element) {
+        if (el.getAttribute('data-testid') !== 'tab-area') return;
+        this.callback([{ target: el, contentRect: { width: 911, height: 300 } } as unknown as ResizeObserverEntry], this as never);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  afterAll(() => {
+    globalThis.ResizeObserver = realObserver;
+    HTMLCanvasElement.prototype.getContext = realContext;
+  });
+
+  beforeEach(() => {
+    calls = [];
+    resetPlayer();
+    resetTab();
+    ui.playerHidden = 'none';
+    mockIPC((cmd, args) => {
+      const a = (args ?? {}) as Record<string, unknown>;
+      calls.push([cmd, a]);
+      const snap: PlayerSnapshot = {
+        id: practice.id, title: 'T', sources: [{ key: 'backing:backing', label: 'Backing' }, { key: 'stem:guitar', label: 'Guitar' }],
+        source: 'backing:backing', duration_ms: 20000, sample_rate: 44100, peaks: new Array(64).fill(0.5), mode: 'bpm',
+        tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120 }], multi: false }, speed_pct: 80,
+        loops: [loop], current_loop: 0, loop_message: null, transport: { ...idle }, note: null, read_only: false, bpm_detect: null,
+      };
+      if (cmd === 'open_player' || cmd === 'player_loop' || cmd === 'player_tempo') return snap;
+      if (cmd.startsWith('player_')) return { ...idle };
+      if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'band.gp', zoom: 100, lanes: {}, note: null };
+      if (cmd === 'read_tablature') return bytes();
+      if (cmd === 'get_repository') return { root: '/r', is_default: false, status: 'ok' };
+      if (cmd === 'list_tracks') return { root: '/r', tracks: [structuredClone(track)], problems: [] };
+      return null;
+    });
+  });
+  afterEach(() => {
+    ui.playerHidden = 'none';
+    resetTab();
+  });
+
+  async function show() {
+    lib.library = { root: '/r', tracks: [structuredClone(track)], problems: [] };
+    lib.selectedId = practice.id;
+    const view = render(PlayerView);
+    await waitFor(() => expect(pl.status).toBe('active'));
+    await waitFor(() => expect(tabRows().shown).toBeGreaterThan(0), { timeout: 5000 });
+    await flush();
+    calls = [];
+    return view;
+  }
+  /** True when the Player left the key to the page. */
+  const press = async (key: string, target: Element | Window = document.body, init: KeyboardEventInit = {}) => {
+    const left = await fireEvent.keyDown(target, { key, ...init });
+    await flush();
+    return left;
+  };
+
+  it.each(['none', 'all'] as const)('every key of the spec acts from the page (hidden: %s)', async (hidden) => {
+    ui.playerHidden = hidden;
+    await show();
+    const sent = async (key: string, cmd: string, want: unknown) => {
+      calls = [];
+      expect(await press(key), key).toBe(false);
+      expect(actions(cmd), key).toEqual([want]);
+    };
+    calls = [];
+    await press(' ');
+    expect(names()).toEqual(['player_play']);
+    calls = [];
+    await press('s');
+    expect(names()).toEqual(['player_pause', 'player_jump']);
+    expect(calls.find((c) => c[0] === 'player_jump')![1]).toMatchObject({ position: 0, beat: false });
+    for (const [key, delta] of [[',', -5000], ['.', 5000]] as const) {
+      calls = [];
+      await press(key);
+      expect(calls.find((c) => c[0] === 'player_skip')![1]).toMatchObject({ delta });
+    }
+    await sent('[', 'player_tempo', { kind: 'speed-step', steps: -1 });
+    await sent(']', 'player_tempo', { kind: 'speed-step', steps: 1 });
+    await sent('Backspace', 'player_tempo', { kind: 'speed-reset' });
+    await sent('p', 'player_loop', { kind: 'play' });
+    await sent('l', 'player_loop', { kind: 'flags', repeat: true, count_in: false });
+    await sent('c', 'player_loop', { kind: 'flags', repeat: false, count_in: true });
+    await sent('t', 'player_loop', { kind: 'training', on: true, start: 70, end: 100, step: 5, repeats: 2 });
+    await sent('ArrowLeft', 'player_loop', { kind: 'select', delta: -1 });
+    await sent('ArrowRight', 'player_loop', { kind: 'select', delta: 1 });
+    await sent('n', 'player_loop', { kind: 'add' });
+    await sent('b', 'player_loop', { kind: 'mark', edge: 'start' });
+    await sent('e', 'player_loop', { kind: 'mark', edge: 'end' });
+    await sent('Home', 'player_tempo', expect.objectContaining({ kind: 'jump-section', edge: 'start' }));
+    await sent('End', 'player_tempo', expect.objectContaining({ kind: 'jump-section', edge: 'end' }));
+    await sent('m', 'player_tempo', expect.objectContaining({ kind: 'section-flags', metronome: false }));
+
+    expect(await press('+')).toBe(false);
+    const zoomed = tab.zoom;
+    expect(zoomed).toBeGreaterThan(100);
+    await press('-');
+    expect(tab.zoom).toBe(100);
+    expect(await press('PageDown')).toBe(false);
+    expect(tabRows().top).toBeGreaterThan(0);
+    await press('PageUp');
+    expect(tabRows().top).toBe(0);
+    await press('h');
+    expect(ui.playerHidden).toBe(hidden === 'all' ? 'none' : 'all');
+
+    await press('?', document.body, { shiftKey: true });
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(dialog.querySelectorAll('kbd')).toHaveLength(PLAYER_KEYS.length);
+  });
+
+  it('auto-repeat acts only for Page Up / Down, + and -', async () => {
+    await show();
+    for (const key of [' ', 's', ',', '[', 'Backspace', 'p', 'n', 'ArrowLeft', 'Home']) {
+      expect(await press(key, document.body, { repeat: true }), key).toBe(false);
+    }
+    await press('h', document.body, { repeat: true });
+    expect(ui.playerHidden).toBe('none');
+    expect(names()).toEqual([]);
+    await press('+', document.body, { repeat: true });
+    expect(tab.zoom).toBeGreaterThan(100);
+    await press('-', document.body, { repeat: true });
+    await press('PageDown', document.body, { repeat: true });
+    expect(tabRows().top).toBeGreaterThan(0);
+    await press('PageUp', document.body, { repeat: true });
+    expect(tabRows().top).toBe(0);
+  });
+
+  it('AltGr brackets act; Ctrl, Alt and Meta combinations do nothing', async () => {
+    await show();
+    for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+      for (const key of [' ', 's', '[', 'h', '+', 'PageDown']) await press(key, document.body, init);
+    }
+    expect(names()).toEqual([]);
+    expect(ui.playerHidden).toBe('none');
+    expect(tab.zoom).toBe(100);
+    await press('[', document.body, { modifierAltGraph: true });
+    await press('[', document.body, { modifierAltGraph: true, ctrlKey: true, altKey: true });
+    expect(names()).toEqual(['player_tempo', 'player_tempo']);
+  });
+
+  it.each([
+    ['playing', { playing: true }],
+    ['looping', { playing: true, loop_playing: true }],
+    ['counting in', { counting_in: true }],
+    ['paused', {}],
+  ])('Stop while %s sends pause before jump', async (_, transport) => {
+    await show();
+    pl.transport = { ...idle, ...transport };
+    await press('s');
+    expect(names()).toEqual(['player_pause', 'player_jump']);
+  });
+
+  it('each owner keeps its keys and passes the others', async () => {
+    await show();
+    const passes = async (target: Element, key: string, want: string) => {
+      calls = [];
+      await press(key, target);
+      expect(names(), `${key} on ${target.outerHTML.slice(0, 80)}`).toEqual([want]);
+    };
+    const keeps = async (target: Element, key: string) => {
+      calls = [];
+      await press(key, target);
+      expect(names(), `${key} on ${target.outerHTML.slice(0, 80)}`).toEqual([]);
+    };
+    const field = screen.getByRole('textbox', { name: 'BPM' });
+    await keeps(field, ' ');
+    await keeps(field, 'n');
+    const button = screen.getByRole('button', { name: 'Prev' });
+    await keeps(button, ' ');
+    await passes(button, 'n', 'player_loop');
+    const dropdown = screen.getByTestId('source-select');
+    await passes(dropdown, 'n', 'player_loop');
+    await keeps(dropdown, 'ArrowLeft');
+    await keeps(dropdown, 'g'); // no typeahead
+    expect(calls.map((c) => c[0])).not.toContain('player_select_source');
+    const slider = screen.getByRole('slider', { name: 'Position' });
+    await keeps(slider, 'ArrowLeft');
+    await passes(slider, ' ', 'player_play');
+    const waveform = screen.getByTestId('player-waveform');
+    await keeps(waveform, 'ArrowLeft');
+    await passes(waveform, 'Backspace', 'player_tempo');
+    const row = screen.getByRole('tree').querySelector('[role="treeitem"]')!;
+    await keeps(row, 'Home');
+    await passes(row, ' ', 'player_play');
+  });
+
+  it('no key acts under the dialog; ? and Escape close it', async () => {
+    await show();
+    for (const close of ['?', 'Escape']) {
+      await press('?');
+      const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+      for (const key of [' ', 's', 'h', '+', '[']) {
+        await press(key, dialog);
+        await press(key);
+      }
+      expect(names()).toEqual([]);
+      expect(ui.playerHidden).toBe('none');
+      expect(tab.zoom).toBe(100);
+      await press(close, dialog);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+  });
+
+  it('after a mouse click on a button Space plays; reached with Tab it presses the button', async () => {
+    await show();
+    const button = screen.getByRole('button', { name: 'Prev' });
+    button.focus();
+    await fireEvent.click(button, { detail: 0 });
+    expect(document.activeElement).toBe(button);
+    expect(await press(' ', button)).toBe(true);
+    await fireEvent.click(button, { detail: 1 });
+    expect(document.activeElement).toBe(document.body);
+    calls = [];
+    await press(' ', document.activeElement!);
+    expect(names()).toEqual(['player_play']);
+    // One that opens a popover keeps the focus.
+    const train = screen.getByRole('button', { name: 'Speed training settings' });
+    train.focus();
+    await fireEvent.click(train, { detail: 1 });
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('closing a dropdown gives the focus away', async () => {
+    await show();
+    const trigger = screen.getByTestId('source-select');
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    await screen.findAllByRole('option');
+    calls = [];
+    await press(' ');
+    expect(names()).toEqual([]);
+    await press('Escape', trigger);
+    await waitFor(() => expect(document.activeElement).toBe(document.body));
   });
 });

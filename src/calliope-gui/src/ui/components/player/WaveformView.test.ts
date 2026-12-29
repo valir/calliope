@@ -470,7 +470,7 @@ describe('WaveformView Player mode (freeMove)', () => {
     await fireEvent.keyDown(c, { key: 'Backspace' });
     await fireEvent.keyDown(c, { key: 'a' });
     expect(calls.label).toEqual([[1]]);
-    expect(calls.remove).toEqual([[1], [1]]);
+    expect(calls.remove).toEqual([[1]]);
     expect(calls.add.length).toBe(1);
     expect(await fireEvent.keyDown(c, { key: ' ' })).toBe(true);
     expect(await fireEvent.keyDown(c, { key: 'b' })).toBe(true);

@@ -2,7 +2,7 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import * as Popover from '$lib/components/ui/popover/index.js';
   import { Switch } from '$lib/components/ui/switch/index.js';
-  import { parseTrainingField } from '$lib/speed-format';
+  import { DEFAULT_TRAINING, parseTrainingField } from '$lib/speed-format';
   import type { PlayerLoop, TrainingPlan } from '$lib/ipc';
   import { frontendLog } from '$lib/ipc';
   import { pl, setTraining } from '$lib/player-state.svelte';
@@ -11,7 +11,7 @@
   const active = $derived(pl.status === 'active' && snap !== null);
   const cur = $derived<PlayerLoop | null>(snap && snap.current_loop !== null ? (snap.loops[snap.current_loop] ?? null) : null);
   const complete = $derived(cur !== null && cur.end !== null);
-  const plan = $derived<TrainingPlan>(cur?.training ?? { on: false, start: 70, end: 100, step: 5, repeats: 2 });
+  const plan = $derived<TrainingPlan>(cur?.training ?? DEFAULT_TRAINING);
   const on = $derived(complete && plan.on);
   const pressed = 'bg-amber-500! text-black! hover:bg-amber-500/90!';
 
@@ -103,6 +103,8 @@
     if (!invalid[f]) commit(f);
   }
 
+  /** Closed with the mouse it gives the focus away, as every button in the Player: Space plays then. */
+  let byMouse = false;
   function close(via: 'escape' | 'outside' | 'button' | 'tab'): void {
     if (!isOpen) return;
     if (via === 'escape') clearEdits();
@@ -174,9 +176,9 @@
     role="dialog"
     aria-label="Speed training"
     onOpenAutoFocus={openAutoFocus}
-    onCloseAutoFocus={(e) => { e.preventDefault(); triggerRef?.focus(); }}
+    onCloseAutoFocus={(e) => { e.preventDefault(); if (!byMouse) triggerRef?.focus(); byMouse = false; }}
     onEscapeKeydown={() => close('escape')}
-    onInteractOutside={() => close('outside')}
+    onInteractOutside={() => { byMouse = true; close('outside'); }}
   >
     <div class="flex flex-col gap-3">
       <div class="flex items-baseline justify-between gap-2">
@@ -202,7 +204,7 @@
       </div>
       <div class="text-base">{summary}</div>
       <div class="min-h-5 text-base text-destructive" role="status" data-testid="training-message">{message}</div>
-      <Button variant="outline" class="h-11 self-end px-4 text-lg" onclick={() => close('button')} onkeydown={closeKey}>Close</Button>
+      <Button variant="outline" class="h-11 self-end px-4 text-lg" onclick={(e) => { byMouse = e.detail > 0; close('button'); }} onkeydown={closeKey}>Close</Button>
     </div>
   </Popover.Content>
 </Popover.Root>

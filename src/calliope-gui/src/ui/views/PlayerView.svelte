@@ -3,7 +3,16 @@
   import TrackBrowser from '../components/library/TrackBrowser.svelte';
   import PlayerPane from '../components/player/PlayerPane.svelte';
   import { load, lib, selectedTrack } from '$lib/library-state.svelte';
-  import { attachPlayer, syncSelection, togglePlay, loop, jumpSection, speedStep, pl } from '$lib/player-state.svelte';
+  import {
+    attachPlayer, syncSelection, togglePlay, stop, skip, loop, jumpSection, speedStep, speedReset, shownSpeed,
+    setTraining, setSectionFlags, targetSection, pl,
+  } from '$lib/player-state.svelte';
+  import { blurAfterClick, ownerOf, playerKey, PLAYER_KEYS, type PlayerAction } from '$lib/player-keys';
+  import { hidePlayerParts, ui } from '$lib/app-state.svelte';
+  import { pageTab, tab, zoomTab } from '$lib/tab-state.svelte';
+  import { sectionClicks, sectionCountIn } from '$lib/section-meta';
+  import { DEFAULT_TRAINING } from '$lib/speed-format';
+  import ShortcutsDialog from '../components/player/ShortcutsDialog.svelte';
   import { frontendLog } from '$lib/ipc';
   import { attachExport, ex } from '$lib/export-state.svelte';
 
@@ -36,51 +45,79 @@
     else searchRef?.focus();
   }
 
-  // Elements that keep these keys for themselves (the focus rules of the plan, 2.8).
-  const OWN_KEYS =
-    'input, textarea, select, button, a[href], [role="checkbox"], [role="slider"], [role="tree"], [role="treeitem"], [role="tab"], [role="combobox"], [role="listbox"], [role="option"], [contenteditable="true"]';
+  let shortcuts = $state(false);
 
-  const KEYS = ['b', 'e', 'l', 'L', 'Home', 'End', '[', ']'];
-
-  function plainKey(e: KeyboardEvent): void {
-    const t = e.target;
-    if (t instanceof Element) {
-      const own = t.closest(OWN_KEYS);
-      // The waveform keeps the arrows, but Space, b, e and l/L keep their Player meaning.
-      const passes =
-        own?.hasAttribute('data-player-keys') && (e.code === 'Space' || KEYS.includes(e.key));
-      if (own && !passes) return;
+  /** Runs a key's action; each does nothing where its button is disabled. */
+  function run(action: PlayerAction): void {
+    const snap = pl.snap;
+    const active = pl.status === 'active' && snap !== null;
+    const cur = snap && snap.current_loop !== null ? snap.loops[snap.current_loop] : null;
+    const complete = active && cur != null && cur.end !== null;
+    switch (action) {
+      case 'play': return void togglePlay();
+      case 'stop': return void stop();
+      case 'rew': return void skip(-5000);
+      case 'ff': return void skip(5000);
+      case 'slower': return void speedStep(-1, 'key');
+      case 'faster': return void speedStep(1, 'key');
+      case 'speed-reset':
+        if (shownSpeed() !== 100) void speedReset();
+        return;
+      case 'loop-play':
+        if (complete) void loop({ kind: pl.transport.loop_playing ? 'stop' : 'play' });
+        return;
+      case 'loop-on':
+        if (cur && cur.end !== null) void loop({ kind: 'flags', repeat: !cur.repeat, count_in: cur.count_in });
+        return;
+      case 'count-in':
+        if (complete) void loop({ kind: 'flags', repeat: cur!.repeat, count_in: !cur!.count_in });
+        return;
+      case 'train':
+        if (complete) {
+          const plan = cur!.training ?? DEFAULT_TRAINING;
+          void setTraining({ ...plan, on: !plan.on });
+        }
+        return;
+      case 'prev-loop': return void loop({ kind: 'select', delta: -1 });
+      case 'next-loop': return void loop({ kind: 'select', delta: 1 });
+      case 'add-loop': return void loop({ kind: 'add' });
+      case 'mark-start': return void loop({ kind: 'mark', edge: 'start' });
+      case 'mark-end': return void loop({ kind: 'mark', edge: 'end' });
+      case 'section-start': return void jumpSection('start');
+      case 'section-end': return void jumpSection('end');
+      case 'click': {
+        const index = targetSection();
+        const section = index === null ? undefined : snap?.tempo.segments[index];
+        if (active && section) void setSectionFlags(!sectionClicks(section), sectionCountIn(section));
+        return;
+      }
+      case 'zoom-in': return zoomTab(1);
+      case 'zoom-out': return zoomTab(-1);
+      case 'page-up': return pageTab(-1);
+      case 'page-down': return pageTab(1);
+      case 'hide': return hidePlayerParts(ui.playerHidden === 'all' ? 'none' : 'all', 'key');
+      case 'help':
+        shortcuts = true;
     }
-    // Auto-repeat of a held key must not toggle or mark again.
-    if (e.repeat && (e.code === 'Space' || KEYS.includes(e.key))) {
-      if (e.code === 'Space' || e.key === 'Home' || e.key === 'End') e.preventDefault();
+  }
+
+  // In the capture phase: dropdowns and the tree handle their keys before the window would see them.
+  function onplayerkey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || e.isComposing) return;
+    const owner = ownerOf(e.target);
+    const action = playerKey(e, owner);
+    const forTab = action === 'zoom-in' || action === 'zoom-out' || action === 'page-up' || action === 'page-down';
+    if (action === null || (forTab && tab.sheet === null)) {
+      // Letters on a closed dropdown must not pick an entry.
+      if (owner === 'dropdown' && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) e.stopPropagation();
       return;
     }
-    const snap = pl.snap;
-    const cur = snap && snap.current_loop !== null ? snap.loops[snap.current_loop] : null;
-    if (e.code === 'Space' && !e.shiftKey) {
-      e.preventDefault();
-      void togglePlay();
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault();
-      void jumpSection(e.key === 'Home' ? 'start' : 'end');
-    } else if (e.shiftKey) {
-      if (e.key !== 'L') return;
-      e.preventDefault();
-      if (cur && cur.end !== null) void loop({ kind: 'flags', repeat: !cur.repeat, count_in: cur.count_in });
-    } else if (e.key === 'b' || e.key === 'e') {
-      e.preventDefault();
-      void loop({ kind: 'mark', edge: e.key === 'b' ? 'start' : 'end' });
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      void loop({ kind: 'select', delta: e.key === 'ArrowLeft' ? -1 : 1 });
-    } else if (e.key === 'l') {
-      e.preventDefault();
-      if (cur && cur.end !== null) void loop({ kind: 'flags', repeat: !cur.repeat, count_in: cur.count_in });
-    } else if (e.key === '[' || e.key === ']') {
-      e.preventDefault();
-      void speedStep(e.key === '[' ? -1 : 1, 'key');
-    }
+    e.preventDefault();
+    e.stopPropagation();
+    const entry = PLAYER_KEYS.find((k) => k.action === action)!;
+    if (e.repeat && !entry.repeat) return;
+    void frontendLog(`player key=${entry.key === ' ' ? 'Space' : entry.key}`);
+    run(action);
   }
 
   function onKeydown(e: KeyboardEvent): void {
@@ -93,15 +130,15 @@
       e.preventDefault();
       searchRef?.focus();
       searchRef?.select();
-      return;
     }
-    if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.defaultPrevented) plainKey(e);
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydowncapture={onplayerkey} onkeydown={onKeydown} onclick={blurAfterClick} />
 
 <section class="flex h-full min-h-0" aria-labelledby="view-heading">
   <TrackBrowser heading="Player" bind:searchRef {collapsed} onexpand={() => void setCollapsed(false)} />
   <PlayerPane />
 </section>
+
+<ShortcutsDialog bind:open={shortcuts} />

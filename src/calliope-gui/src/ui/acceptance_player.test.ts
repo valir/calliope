@@ -401,6 +401,21 @@ describe('keys and focus', () => {
   });
 });
 
+describe('stop (gui-tablatures requirement 11)', () => {
+  it('S pauses and goes to the start, and does nothing in the name box', async () => {
+    snap = bpmSnap();
+    render(PlayerView);
+    await openTrack(snap);
+    const sent = () => calls.map((c) => c[0]).filter((c) => c === 'player_pause' || c === 'player_jump');
+    await fireEvent.keyDown(input('Section name'), { key: 's' });
+    await flush();
+    expect(sent()).toEqual([]);
+    await fireEvent.keyDown(document.body, { key: 's' });
+    await flush();
+    expect(sent()).toEqual(['player_pause', 'player_jump']);
+  });
+});
+
 describe('AC28: settings file problems are shown to the user', () => {
   it('a note about an unreadable player.json is visible on the pane', async () => {
     snap = { ...base(), note: 'Player settings in player.json could not be read; they will be replaced when you change something' };
@@ -449,7 +464,7 @@ describe('QA phase 2: section name box, Home / End and the section toggles (gui-
     // the master buttons keep working-state rules of phase 1 (not usable without a tempo map is their old behaviour)
   });
 
-  it('qa_p2: Home / End on a focused button are left to the button', async () => {
+  it('qa_p2: Home / End reach the Player also from a focused button, which keeps Space', async () => {
     snap = bpmSnap();
     render(PlayerView);
     await openTrack(snap);
@@ -457,8 +472,10 @@ describe('QA phase 2: section name box, Home / End and the section toggles (gui-
     b.focus();
     await fireEvent.keyDown(b, { key: 'End' });
     await fireEvent.keyDown(b, { key: 'Home' });
+    await fireEvent.keyDown(b, { key: ' ' });
     await flush();
-    expect(kinds()).toHaveLength(0);
+    expect(kinds().map((a) => a.edge)).toEqual(['end', 'start']);
+    expect(of('player_play')).toHaveLength(0);
   });
 
   it('qa_p2: a name typed with control characters or beyond 40 characters is sent cleaned; an emptied name clears', async () => {

@@ -3,6 +3,7 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import * as Select from '$lib/components/ui/select/index.js';
   import { lib } from '$lib/library-state.svelte';
+  import { blurClosedDropdown } from '$lib/player-keys';
   import { MAX_ZOOM, MIN_ZOOM } from '$lib/tab-paging';
   import { addTab, chooseLane, chooseTab, shownLane, shownName, tab, zoomTab } from '$lib/tab-state.svelte';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -40,7 +41,7 @@
     <p class="min-w-0 truncate pl-3 text-base text-muted-foreground" title="No tablature for this track.">No tablature for this track.</p>
     {@render add('Browse...', 'browse', false)}
   {:else if tab.trackId}
-    <Select.Root type="single" value={name} items={tab.files.map((f) => ({ value: f, label: f }))} onValueChange={(v) => { if (v) chooseTab(v); }}>
+    <Select.Root type="single" onOpenChange={blurClosedDropdown} value={name} items={tab.files.map((f) => ({ value: f, label: f }))} onValueChange={(v) => { if (v) chooseTab(v); }}>
       <Select.Trigger aria-label="Tablature file" title={name} class={trigger} data-testid="tab-select">
         <span class="min-w-0 truncate">{name}</span>
       </Select.Trigger>
@@ -52,7 +53,7 @@
     </Select.Root>
     {@render add('Add tablature', 'tab-add', true)}
     {#if lanes.length > 1}
-      <Select.Root type="single" value={String(lane)} items={lanes.map((l) => ({ value: String(l.index), label: l.name }))} onValueChange={(v) => { if (v) chooseLane(Number(v)); }}>
+      <Select.Root type="single" onOpenChange={blurClosedDropdown} value={String(lane)} items={lanes.map((l) => ({ value: String(l.index), label: l.name }))} onValueChange={(v) => { if (v) chooseLane(Number(v)); }}>
         <Select.Trigger aria-label="Lane" title={laneName} class={trigger} data-testid="tab-lane">
           <span class="min-w-0 truncate">{laneName}</span>
         </Select.Trigger>

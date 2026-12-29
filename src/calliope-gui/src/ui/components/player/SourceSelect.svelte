@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as Select from '$lib/components/ui/select/index.js';
+  import { blurClosedDropdown } from '$lib/player-keys';
 
   let {
     sources,
@@ -20,6 +21,7 @@
   type="single"
   {value}
   {disabled}
+  onOpenChange={blurClosedDropdown}
   items={sources.map((s) => ({ value: s.key, label: s.label }))}
   onValueChange={(v) => {
     if (v && v !== value) onchange(v);
