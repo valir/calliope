@@ -12,6 +12,9 @@
 # failed. Extra arguments after `--` are passed to every test binary (e.g. a test name filter).
 # Never touches the display in $DISPLAY in parallel mode; private displays are numbered from 90.
 set -uo pipefail
+# Inherited from a shell inside i3 it would send the tests' i3 commands (also "kill") to the user's own i3.
+# Without it i3 and i3-msg use the display in $DISPLAY.
+unset I3SOCK
 
 cd "$(dirname "$0")/.."
 GUI_DIR=$PWD

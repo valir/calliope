@@ -1436,7 +1436,9 @@ fn player_speed() {
     settle();
     ms(600);
     shot("player-training-1024-closed");
-    app.wheel(&wid, 800, 400, false, 40); // the pane scrolls to its end: the Loops pane is at the bottom
+    // The pane scrolls to its end: the Loops pane is at the bottom. The pointer is in the pane's right margin: over a
+    // field (the time, once it scrolls up to there) the wheel stops.
+    app.wheel(&wid, 1012, 400, false, 40);
     ms(500);
     shot("player-training-1024-scrolled");
     let l = last_layout(&app);
@@ -2735,5 +2737,515 @@ fn loop_export_tascam() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert!(left.is_empty(), "{left:?}");
+    finish(&app);
+}
+
+// ------------------------------------------------------------------ Tablature (gui-tablatures)
+
+/// The lines of `what` logged so far; the last one.
+fn last_line(app: &App, what: &str) -> String {
+    app.all_lines()
+        .into_iter()
+        .rev()
+        .find(|l| l.contains(what))
+        .unwrap_or_else(|| panic!("no line with {what}"))
+}
+
+/// The layout once the pane has settled (it is logged 300 ms after a change).
+fn tab_layout(app: &App) -> String {
+    ms(800);
+    last_layout(app)
+}
+
+/// Clicks the control `name` of the last layout line.
+fn press(app: &App, wid: &str, name: &str) {
+    let l = tab_layout(app);
+    at(app, wid, point(&l, name));
+}
+
+/// Waits for a `tab view` line that shows at least one row and satisfies `ok`.
+fn tab_view(app: &mut App, ok: impl Fn(&str) -> bool) -> String {
+    app.wait_line(
+        |l| l.contains("tab view rows=") && field(l, "shown") != "0" && ok(l),
+        secs(15),
+    )
+}
+
+fn num(line: &str, name: &str) -> i64 {
+    field(line, name)
+        .parse()
+        .unwrap_or_else(|_| panic!("{name} in {line}"))
+}
+
+/// Picks entry `steps` below the first one of the dropdown `name`.
+fn choose_entry(app: &App, wid: &str, name: &str, steps: usize) {
+    press(app, wid, name);
+    ms(500);
+    app.key(wid, "Home");
+    for _ in 0..steps {
+        app.key(wid, "Down");
+    }
+    app.key(wid, "Return");
+    ms(300);
+}
+
+/// Waits until `tablature.json` of the track satisfies `ok`.
+fn wait_tablature_json(dirs: &Dirs, ok: impl Fn(&Value) -> bool) -> Value {
+    let path = dirs.track_dir(PL_PRACTICE).join("tablature.json");
+    let end = Instant::now() + secs(5);
+    loop {
+        if let Some(v) = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        {
+            if ok(&v) {
+                return v;
+            }
+        }
+        assert!(Instant::now() < end, "tablature.json: not as expected");
+        ms(100);
+    }
+}
+
+/// `setxkbmap` on the test's own X server, never on another one.
+fn keyboard_layout(layout: &str) {
+    let display = std::env::var("DISPLAY").unwrap();
+    let n: u32 = display.trim_start_matches(':').parse().unwrap();
+    assert!(n >= 190, "not the private display: {display}");
+    let s = std::process::Command::new("setxkbmap")
+        .args(["-display", &display, layout])
+        .status()
+        .unwrap();
+    assert!(s.success(), "setxkbmap {layout}");
+    ms(500);
+}
+
+/// Presses `keys` and waits for the Player to take it as `key`, then for `effect`.
+fn player_key(app: &mut App, wid: &str, keys: &str, key: &str, effect: &str) -> String {
+    app.skip_seen();
+    app.key(wid, keys);
+    app.wait_line(|l| l.ends_with(&format!("player key={key}")), secs(10));
+    if effect.is_empty() {
+        return String::new();
+    }
+    app.wait_contains(effect)
+}
+
+fn set_theme(dirs: &Dirs, theme: &str) {
+    let file = dirs.app_config().join("settings.json");
+    let mut v: Value = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    v["theme"] = theme.into();
+    std::fs::create_dir_all(dirs.app_config()).unwrap();
+    std::fs::write(file, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+}
+
+/// A screenshot with the pointer over the footer, so that no tooltip lies over the tab.
+fn tab_shot(app: &App, wid: &str, name: &str) {
+    app.wheel(wid, 600, size_of(wid).1 - 8, false, 0);
+    ms(700);
+    shot(name);
+}
+
+fn size_of(wid: &str) -> (i32, i32) {
+    geometry(wid).1
+}
+
+/// Resizes the window, sets the tree and returns the measures of the state shown.
+fn measure(app: &App, what: &str, report: &mut Vec<String>) -> String {
+    let l = tab_layout(app);
+    let v = last_line(app, "tab view rows=");
+    assert_eq!(field(&l, "hscroll"), "0", "{what}: {l}");
+    report.push(format!(
+        "{what}: box_h={} overflow={} width={} rows={} shown={} bars={} zoom={}",
+        field(&l, "box_h"),
+        field(&l, "overflow"),
+        field(&l, "width"),
+        field(&v, "rows"),
+        field(&v, "shown"),
+        field(&v, "bars"),
+        field(&v, "zoom"),
+    ));
+    l
+}
+
+/// The tablature box on the real screen: Browse and Add, files that cannot be shown, zoom, lane,
+/// paging, the keys with everything hidden (also on a German keyboard), playback while the tab is
+/// worked on, the choices after a restart and the layout in the sizes and themes. Screenshots go to
+/// `target/gui-shots/tab-*.png` for a look, the measured heights to `tab-layout.txt`.
+#[test]
+#[ignore]
+fn player_tablature() {
+    if !ready() || !have("setxkbmap") {
+        return;
+    }
+    let dirs = player_dirs("player_tablature");
+    // Without clicks, so that only the tone is heard.
+    std::fs::write(
+        dirs.player_json(PL_PRACTICE),
+        r#"{"schema_version":7,"tempo":{"beats_per_bar":4,"segments":[
+            {"start_ms":0,"bpm":120,"found_ms":0,"metronome":false}]}}"#,
+    )
+    .unwrap();
+    let media = dirs.base().join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let mut script = String::new();
+    for f in ["band.gp", "solo.gp", "song.tg", "damaged.gp"] {
+        std::fs::copy(
+            root().join("tests/fixtures/tablature").join(f),
+            media.join(f),
+        )
+        .unwrap();
+        script += &format!("add-tablature {}\n", media.join(f).display());
+    }
+    let answers = dirs.base().join("answers");
+    std::fs::write(&answers, script).unwrap();
+    let answers = answers.display().to_string();
+    let env = [("CALLIOPE_E2E_DIALOG_ANSWERS", answers.as_str())];
+    set_theme(&dirs, "dark");
+    // Its own X server: the keyboard layout is changed, also when the suite runs on a real display.
+    let _display = BigDisplay::start(&dirs);
+    let (mut app, wid) = start_player_with(&dirs, &env);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "practice song", PL_PRACTICE);
+    let cap = dirs.capture();
+    let mut report = Vec::new();
+
+    // 1. No tab; state A fits at 1280x800. Browse adds `band.gp`: the first guitar lane, and the
+    //    panels are hidden since there is no room for a row.
+    let l = tab_layout(&app);
+    assert_eq!(field(&l, "overflow"), "0", "{l}");
+    assert_eq!(field(&l, "hscroll"), "0", "{l}");
+    report.push(format!("A without a tab: box_h={}", field(&l, "box_h")));
+    tab_shot(&app, &wid, "tab-D-1280-dark");
+    app.skip_seen();
+    at(&app, &wid, point(&l, "browse"));
+    app.wait_contains("tablature added id=0199c0a0-0000-7000-8000-000000000301 name=band.gp");
+    let open = app.wait_contains("tab open name=band.gp");
+    assert_eq!(
+        (
+            field(&open, "bars"),
+            field(&open, "lanes"),
+            field(&open, "lane")
+        ),
+        ("40".into(), "4".into(), "1".into()),
+        "{open}"
+    );
+    app.wait_contains("player hidden=panels via=add");
+    let v = tab_view(&mut app, |_| true);
+    assert_eq!(field(&v, "top"), "0", "{v}");
+    measure(&app, "B 1280x800 rail", &mut report);
+    tab_shot(&app, &wid, "tab-B-1280-dark");
+
+    // 2. A second file, then two that cannot be shown; the track plays with such a file.
+    app.skip_seen();
+    press(&app, &wid, "tab_add");
+    let open = app.wait_contains("tab open name=solo.gp");
+    assert_eq!(field(&open, "lanes"), "1", "{open}");
+    let l = tab_layout(&app);
+    assert_eq!(field(&l, "tab_lane"), "none", "{l}");
+    for (name, reason) in [("song.tg", "unsupported"), ("damaged.gp", "damaged")] {
+        app.skip_seen();
+        press(&app, &wid, "tab_add");
+        app.wait_contains(&format!("tab failed name={name} reason={reason}"));
+        ms(500);
+        tab_shot(&app, &wid, &format!("tab-message-{reason}"));
+    }
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    ms(500);
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+
+    // 3. Back to `band.gp` (the first entry): zoom, lane, Page Down and the wheel.
+    app.skip_seen();
+    choose_entry(&app, &wid, "tab_select", 0);
+    let first = tab_view(&mut app, |_| true);
+    player_key(&mut app, &wid, "minus", "-", "");
+    tab_view(&mut app, |l| field(l, "zoom") == "90");
+    app.skip_seen();
+    press(&app, &wid, "zoom_in");
+    let v = tab_view(&mut app, |l| field(l, "zoom") == "100");
+    assert_eq!(field(&v, "rows"), field(&first, "rows"), "{v}");
+    app.skip_seen();
+    choose_entry(&app, &wid, "tab_lane", 2);
+    tab_view(&mut app, |_| true);
+    wait_tablature_json(&dirs, |v| v["tabs"]["band.gp"]["lane"] == 2);
+    let v = last_line(&app, "tab view rows=");
+    let shown = num(&v, "shown");
+    player_key(&mut app, &wid, "Next", "PageDown", "");
+    let down = tab_view(&mut app, |_| true);
+    assert_eq!(num(&down, "top"), shown, "Page Down: {down}");
+    player_key(&mut app, &wid, "Prior", "PageUp", "");
+    tab_view(&mut app, |l| field(l, "top") == "0");
+    // One notch of the wheel is one row.
+    let y = point(&tab_layout(&app), "tab_select").1 + 160;
+    app.skip_seen();
+    app.wheel(&wid, 700, y, false, 1);
+    let l = tab_view(&mut app, |_| true);
+    assert_eq!(field(&l, "top"), "1", "one notch down: {l}");
+    app.skip_seen();
+    app.wheel(&wid, 700, y, false, 2);
+    tab_view(&mut app, |l| field(l, "top") == "3");
+    app.skip_seen();
+    app.wheel(&wid, 700, y, true, 3);
+    tab_view(&mut app, |l| field(l, "top") == "0");
+
+    // Hide all, then everything with the keys.
+    app.skip_seen();
+    press(&app, &wid, "hide_all");
+    app.wait_contains("player hidden=all via=button");
+    measure(&app, "C 1280x800 rail", &mut report);
+    tab_shot(&app, &wid, "tab-C-1280-dark");
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    ms(600);
+    player_key(
+        &mut app,
+        &wid,
+        "s",
+        "s",
+        "calliope-ui: player to-start position=0",
+    );
+    player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+    player_key(&mut app, &wid, "n", "n", "player loop add");
+    player_key(&mut app, &wid, "p", "p", "player loop play");
+    ms(600);
+    tab_shot(&app, &wid, "tab-C-1280-playing");
+    player_key(&mut app, &wid, "p", "p", "player loop stop");
+    player_key(&mut app, &wid, "l", "l", "player loop flags");
+    player_key(&mut app, &wid, "c", "c", "player loop flags");
+    player_key(&mut app, &wid, "t", "t", "player training index=0 on=true");
+    player_key(
+        &mut app,
+        &wid,
+        "m",
+        "m",
+        "player section flags index=0 metronome=true",
+    );
+    tab_shot(&app, &wid, "tab-C-1280-chips");
+    player_key(
+        &mut app,
+        &wid,
+        "bracketleft",
+        "[",
+        "player speed percent=95 via=key",
+    );
+    player_key(
+        &mut app,
+        &wid,
+        "BackSpace",
+        "Backspace",
+        "player speed percent=100 via=reset",
+    );
+    player_key(&mut app, &wid, "h", "h", "player hidden=none via=key");
+    player_key(&mut app, &wid, "h", "h", "player hidden=all via=key");
+    player_key(&mut app, &wid, "shift+question", "?", "");
+    ms(600);
+    tab_shot(&app, &wid, "tab-shortcuts");
+    // Under the open list no key acts; `?` closes it.
+    let keys = app.count("player key=");
+    app.key(&wid, "n");
+    app.key(&wid, "question");
+    ms(600);
+    assert_eq!(app.count("player key="), keys, "a key acted under the list");
+    player_key(&mut app, &wid, "n", "n", "player loop add");
+
+    // A German keyboard: `[` is AltGr+8, `?` is Shift+ß.
+    keyboard_layout("de");
+    player_key(
+        &mut app,
+        &wid,
+        "ISO_Level3_Shift+8",
+        "[",
+        "player speed percent=95 via=key",
+    );
+    player_key(&mut app, &wid, "shift+ssharp", "?", "");
+    ms(500);
+    app.key(&wid, "Escape");
+    ms(500);
+    keyboard_layout("us");
+    player_key(
+        &mut app,
+        &wid,
+        "BackSpace",
+        "Backspace",
+        "player speed percent=100 via=reset",
+    );
+
+    // 4. Playback goes on while a tab is opened, zoomed five times and its lane changed. The loops
+    //    repeat and count in, so go back to a plain run from the start.
+    player_key(&mut app, &wid, "t", "t", "player training");
+    player_key(&mut app, &wid, "c", "c", "player loop flags");
+    player_key(&mut app, &wid, "m", "m", "metronome=false");
+    player_key(
+        &mut app,
+        &wid,
+        "s",
+        "s",
+        "calliope-ui: player to-start position=0",
+    );
+    choose_entry(&app, &wid, "tab_select", 1);
+    tab_view(&mut app, |_| true);
+    let pauses = app.count("player pause");
+    let start = mark(&app, &cap);
+    let began = Instant::now();
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    let rate = rate_of(&app);
+    app.skip_seen();
+    choose_entry(&app, &wid, "tab_select", 0);
+    tab_view(&mut app, |_| true);
+    for (i, zoom) in ["110", "120", "130", "120", "110"].iter().enumerate() {
+        app.skip_seen();
+        app.key(&wid, if i < 3 { "plus" } else { "minus" });
+        tab_view(&mut app, |l| field(l, "zoom") == *zoom);
+    }
+    app.skip_seen();
+    choose_entry(&app, &wid, "tab_lane", 1);
+    tab_view(&mut app, |_| true);
+    ms(500);
+    let worked = began.elapsed();
+    assert_eq!(app.count("player pause"), pauses, "playback paused");
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    wait_tablature_json(&dirs, |v| {
+        v["tabs"]["band.gp"]["lane"] == 1 && v["zoom"] == 110
+    });
+    let heard = since(&app, &cap, start);
+    let t0 = tone_start_ms(&heard, rate, 330.0).expect("the backing starts");
+    let w = (rate / 100.0) as usize;
+    let left: Vec<f32> = heard
+        .chunks_exact(2)
+        .skip((t0 * rate / 1000.0) as usize)
+        .map(|c| c[0])
+        .collect();
+    // (the first 0.1 s and the pause at the end are left out)
+    let rms: Vec<f32> = left[w * 10..left.len() - w * 20]
+        .chunks_exact(w)
+        .map(|c| (c.iter().map(|v| v * v).sum::<f32>() / w as f32).sqrt())
+        .collect();
+    let mut sorted = rms.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let median = sorted[sorted.len() / 2];
+    let low: Vec<usize> = (0..rms.len()).filter(|&i| rms[i] < 0.5 * median).collect();
+    let audio = format!(
+        "audio: {} windows of 10 ms, {:.1} s of work, median rms {median:.4}, lowest {:.4}, below half: {}",
+        rms.len(),
+        worked.as_secs_f64(),
+        sorted[0],
+        low.len()
+    );
+    println!("{audio}");
+    report.push(audio);
+    assert!(median > 0.01, "no tone");
+    assert!(
+        rms.len() as f64 >= worked.as_secs_f64() * 80.0,
+        "the capture is shorter than the work"
+    );
+    assert!(low.is_empty(), "a gap in the tone: windows {low:?}");
+
+    // 5. Restart, in the light theme: tab, lane, zoom and the hide state are back.
+    app.key(&wid, "minus");
+    wait_tablature_json(&dirs, |v| v["zoom"] == 100);
+    app.key(&wid, "minus");
+    wait_tablature_json(&dirs, |v| v["zoom"] == 90);
+    app.close_gracefully(&wid);
+    app.wait_exit(secs(5));
+    finish(&app);
+    set_theme(&dirs, "light");
+    let (mut app, wid) = start_player_with(&dirs, &env);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "practice song", PL_PRACTICE);
+    let open = app
+        .all_lines()
+        .into_iter()
+        .find(|l| l.contains("tab open name="))
+        .unwrap_or_else(|| app.wait_contains("tab open name="));
+    assert_eq!(
+        (field(&open, "name"), field(&open, "lane")),
+        ("band.gp".into(), "1".into()),
+        "{open}"
+    );
+    ms(800);
+    let v = last_line(&app, "tab view rows=");
+    assert_eq!(field(&v, "zoom"), "90", "{v}");
+    let l = tab_layout(&app);
+    assert_eq!(field(&l, "sections_w"), "0", "not hidden: {l}");
+    assert_eq!(field(&l, "playback_w"), "0", "not hidden: {l}");
+    assert_eq!(field(&l, "hide_panels"), "none", "not hide all: {l}");
+    player_key(&mut app, &wid, "plus", "+", "");
+    tab_view(&mut app, |l| field(l, "zoom") == "100");
+
+    // 6. The states at both sizes, light; then dark again at 1024x640; the tree shown.
+    for theme in ["light", "dark"] {
+        if theme == "dark" {
+            app.close_gracefully(&wid);
+            app.wait_exit(secs(5));
+            finish(&app);
+            set_theme(&dirs, "dark");
+            app = start_player_with(&dirs, &env).0;
+        }
+        let wid = app.wid();
+        if theme == "dark" {
+            let mut collapsed = false;
+            pick(&mut app, &wid, &mut collapsed, "practice song", PL_PRACTICE);
+        }
+        for (w, h) in [(1280u32, 800u32), (1024, 640)] {
+            size(&wid, w, h);
+            for state in ["C", "A", "B"] {
+                // `H` goes to "all" and back; the button to "panels".
+                let l = tab_layout(&app);
+                match state {
+                    "C" => {
+                        if field(&l, "playback_w") != "0" {
+                            app.key(&wid, "h");
+                        }
+                    }
+                    "A" => {
+                        if field(&l, "playback_w") == "0" {
+                            app.key(&wid, "h");
+                        } else {
+                            press(&app, &wid, "hide_panels");
+                        }
+                    }
+                    _ => press(&app, &wid, "hide_panels"),
+                }
+                let what = format!("{state} {w}x{h} rail {theme}");
+                let l = measure(&app, &what, &mut report);
+                if state == "A" && w == 1280 {
+                    assert_eq!(field(&l, "overflow"), "0", "{l}");
+                }
+                tab_shot(&app, &wid, &format!("tab-{state}-{w}-{theme}"));
+            }
+        }
+    }
+    let wid = app.wid();
+    app.key(&wid, "ctrl+l");
+    app.wait_contains("player tree collapsed=false");
+    for (w, h) in [(1280u32, 800u32), (1024, 640)] {
+        size(&wid, w, h);
+        for state in ["B", "A", "C"] {
+            let l = tab_layout(&app);
+            match state {
+                // The search box has the focus: the buttons, not the keys.
+                "B" => {
+                    if field(&l, "playback_w") == "0" {
+                        press(&app, &wid, "hide_all");
+                        press(&app, &wid, "hide_panels");
+                    } else if field(&l, "sections_w") != "0" {
+                        press(&app, &wid, "hide_panels");
+                    }
+                }
+                "A" => press(&app, &wid, "hide_panels"),
+                _ => press(&app, &wid, "hide_all"),
+            }
+            measure(&app, &format!("{state} {w}x{h} tree shown"), &mut report);
+            tab_shot(&app, &wid, &format!("tab-{state}-{w}-tree"));
+        }
+    }
+    println!("{}", report.join("\n"));
+    std::fs::write(
+        repo().join("target/gui-shots/tab-layout.txt"),
+        report.join("\n") + "\n",
+    )
+    .unwrap();
     finish(&app);
 }

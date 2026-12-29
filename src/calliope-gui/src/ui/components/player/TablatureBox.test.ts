@@ -414,6 +414,25 @@ describe('rows', () => {
     expect((await wheel(-100)).taken).toBe(false);
   });
 
+  it('moves a row per wheel notch, whatever its pixel delta is', async () => {
+    await long();
+    const area = screen.getByTestId('tab-area');
+    // As WebKitGTK sends a notch: `deltaY` grows with the window's height, `wheelDeltaY` does not.
+    const notch = async (deltaY: number, wheelDeltaY: number) => {
+      const event = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'wheelDeltaY', { value: wheelDeltaY });
+      await fireEvent(area, event);
+      return tabRows().top;
+    };
+    expect(await notch(86, -120)).toBe(1);
+    expect(await notch(137, -120)).toBe(2);
+    expect(await notch(74, -120)).toBe(3);
+    expect(await notch(-86, 120)).toBe(2);
+    // Half notches (a touchpad) add up.
+    expect(await notch(43, -60)).toBe(2);
+    expect(await notch(43, -60)).toBe(3);
+  });
+
   it('pages without skipping or repeating a row', async () => {
     await long();
     const first = tabRows().shown;

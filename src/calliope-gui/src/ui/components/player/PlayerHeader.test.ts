@@ -105,12 +105,12 @@ describe('the three states', () => {
     const loops = group('Loops');
     expect(visible()).toEqual(A);
     expect(header().className).toContain('h-[59px]');
-    expect(screen.getByTestId('tab-box').className).not.toContain('min-h-');
+    expect(screen.getByTestId('tab-area').className).not.toContain('min-h-[');
 
     await press('Hide panels');
     expect(visible()).toEqual(B);
     expect(header().className).toContain('h-[59px]');
-    expect(screen.getByTestId('tab-box').className).toContain('min-h-[calc(13.75rem+2px)]');
+    expect(screen.getByTestId('tab-area').className).toContain('min-h-[10.75rem]');
 
     await press('Hide all');
     expect(visible()).toEqual(C);

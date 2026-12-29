@@ -11,6 +11,8 @@
   const TEXT_HEIGHT = 28;
   /** Wheel distance of one row. */
   const WHEEL_STEP = 100;
+  /** `wheelDeltaY` of one notch. */
+  const WHEEL_TICK = 120;
 
   let area: HTMLDivElement;
   let rows: HTMLDivElement;
@@ -111,7 +113,14 @@
     // Without rows the wheel scrolls the pane as everywhere.
     if (!canMoveTab() || e.ctrlKey) return;
     e.preventDefault();
-    const delta = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * WHEEL_STEP : e.deltaY;
+    // WebKitGTK gives a notch a `deltaY` that grows with the window's height (86 px at 800); `wheelDeltaY`
+    // is 120 for a notch in every size.
+    const ticks = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+    const delta = ticks
+      ? (-ticks / WHEEL_TICK) * WHEEL_STEP
+      : e.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? e.deltaY * WHEEL_STEP
+        : e.deltaY;
     if (Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
     wheel += delta;
     const steps = Math.trunc(wheel / WHEEL_STEP);
@@ -121,7 +130,8 @@
   }
 </script>
 
-<div bind:this={area} class="relative mt-1 min-h-0 flex-1" onwheel={onWheel} data-testid="tab-area">
+<!-- With panels hidden it keeps room for a row of the tab below the top row, also when that one wraps. -->
+<div bind:this={area} class="relative mt-1 flex-1 {ui.playerHidden === 'none' ? 'min-h-0' : 'min-h-[10.75rem]'}" onwheel={onWheel} data-testid="tab-area">
   <!-- Reaches into the gap above, for what sticks out of the first row. -->
   <div class="absolute inset-x-0 -top-1 bottom-0 overflow-hidden pt-1">
     {#if tab.space >= TEXT_HEIGHT && (tab.error || noRoom())}

@@ -435,3 +435,14 @@
   - **Library:** a "Tascam" row after "RC-500", with the path on the drive (`MUSIC/backing/...`) and the time. The
     Tascam, MP3 and OGG rows are single-line read-only fields; a long value is cut at the right edge.
   - **Measured:** the button centres and overflow are in the gui-export-rc500 bullet.
+- (gui-tablatures, task 10) Measured heights of the Player's tab box at 100 %, window pixels (rows of the test file
+  `band.gp`; `player_tablature` writes them to `target/gui-shots/tab-layout.txt`). States: A panels shown, B Sections
+  and Loops hidden, C all hidden. Header 59 px in A and B, 45 px in C.
+
+  | Box height, rows shown | 1280x800, tree folded | 1280x800, tree shown | 1024x640, tree folded | 1024x640, tree shown |
+  |---|---|---|---|---|
+  | A | 58, none | 56, none; scrolls 250 | 56, none; scrolls 379 | 119, none; scrolls 934 |
+  | B | 390, 2 rows | 345, 2 rows | 250, 1 row; scrolls 65 | 313, 1 row; scrolls 263 |
+  | C | 669, 4 rows | 669, 4 rows | 509, 3 rows | 509, 2 rows |
+
+  A wheel notch is one row in every window size.

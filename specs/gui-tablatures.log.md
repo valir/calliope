@@ -9,3 +9,4 @@ task 5 | tablature.json and the commands | implementer (sonnet) | done
 task 7 | header, messages and the hide states | implementer (sonnet) | done; orchestrator: acceptance_frontend no longer expects the Player placeholder text
 task 8 | the tablature box | implementer (sonnet) | done; orchestrator: 4 px above the rows, the stem of the first tempo mark was cut
 task 9 | keys | implementer (sonnet) | done; changed tests, to plan 2.9: PlayerView (Space on slider and tree), acceptance_player (Home/End on a button), WaveformView (Backspace); orchestrator: the Train popover closed with the mouse gives the focus away too
+task 10 | on the real screen | implementer (sonnet) | done; faults fixed: one row per wheel notch, a row in state B at 1024x640 with the tree; changed tests: PlayerHeader (min-h on tab-area), player_speed (wheel position); orchestrator: test-gui.sh unsets I3SOCK (a run had sent i3 commands to the user's i3)
