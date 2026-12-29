@@ -13,7 +13,10 @@ export interface Settings {
   rc500_dir?: string | null;
   rc500_memory?: number | null;
   tascam_dir?: string | null;
+  /** What the Player hides. Rust always sends it; optional here so test literals stay valid. */
+  player_hidden?: PlayerHidden;
 }
+export type PlayerHidden = 'none' | 'panels' | 'all';
 
 export const appVersion = (): Promise<string> => invoke<string>('app_version');
 export const getSettings = (): Promise<Settings> => invoke<Settings>('get_settings');
@@ -148,6 +151,32 @@ export const exportTrack = (id: string): Promise<string | null> =>
   invoke<string | null>('export_track', { id });
 export const exportTablature = (id: string, name: string): Promise<string | null> =>
   invoke<string | null>('export_tablature', { id, name });
+
+// Tablatures in the Player: mirrors src/tablature_ipc.rs.
+export interface TabView {
+  /** The stored file if the track still lists it, else the first one; null without tabs. */
+  active: string | null;
+  zoom: number;
+  /** File name to the lane chosen for it. */
+  lanes: Record<string, number>;
+  note: string | null;
+}
+export interface TabChange {
+  active?: string;
+  zoom?: number;
+  lane?: { name: string; lane: number };
+}
+export interface AddedTab { root: string; track: TrackRecord; name: string }
+export const readTablature = (id: string, name: string): Promise<ArrayBuffer> =>
+  invoke<ArrayBuffer>('read_tablature', { id, name });
+export const getTablatureView = (id: string): Promise<TabView> => invoke<TabView>('get_tablature_view', { id });
+export const setTablatureView = (id: string, change: TabChange): Promise<TabView> =>
+  invoke<TabView>('set_tablature_view', { id, change });
+/** null = the dialog was cancelled. */
+export const addTablature = (id: string): Promise<AddedTab | null> =>
+  invoke<AddedTab | null>('add_tablature', { id });
+export const setPlayerHidden = (hidden: PlayerHidden): Promise<Settings> =>
+  invoke<Settings>('set_player_hidden', { hidden });
 
 // Stem extraction import: mirrors src/import_job.rs and src/ipc.rs.
 export type EdgeAiState = 'not-configured' | 'connected' | 'unreachable' | 'incompatible';

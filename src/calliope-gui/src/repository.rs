@@ -21,6 +21,7 @@ pub const MARKER: &str = "calliope-repository.json";
 pub const REPO_SCHEMA: u64 = 1;
 const TRACK_FILE: &str = "track.json";
 use crate::player_state::PLAYER_FILE; // next to `track.json`; copied by Export when present
+use crate::tablature_state::TABLATURE_FILE; // the same
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -705,6 +706,47 @@ impl Repository {
         self.load_record(&id)
     }
 
+    /// Copies `src` into the track and appends its name to the tablatures, in one step
+    /// (gui-tablatures plan 2.6; no revision: nothing else of the track changes, except
+    /// `modified`). The caller holds the repository lock.
+    pub fn add_tablature(&self, id: &str, src: &Path) -> Result<TrackRecord, String> {
+        let (dir, loaded) = self.load(id)?;
+        let mut meta = loaded.meta;
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("the picked file has no usable name")?
+            .to_string();
+        fsutil::validate_file_name(&name).map_err(|e| format!("picked file: {e}"))?;
+        if !src.is_file() {
+            return Err(format!("{} is not a file", src.display()));
+        }
+        let lower = name.to_lowercase();
+        if meta.tablatures.iter().any(|t| t.to_lowercase() == lower) {
+            return Err(format!(
+                "\"{name}\" is already in this track. Update it in the Library."
+            ));
+        }
+        if track_files(&meta).iter().any(|f| f.to_lowercase() == lower) {
+            return Err(format!(
+                "tablature name \"{name}\" clashes with another file of the track"
+            ));
+        }
+        meta.tablatures.push(name.clone());
+        track_meta::validate_for_read(&meta)?;
+        meta.modified = track_meta::now_rfc3339();
+
+        let dest = dir.join(&name);
+        fsutil::copy_no_clobber(src, &dest)
+            .map_err(|e| io_err(&format!("cannot copy \"{name}\" into the track"), e))?;
+        let json = track_meta::to_json_pretty(&meta);
+        if let Err(e) = fsutil::write_atomic(&dir.join(TRACK_FILE), json.as_bytes()) {
+            let _ = fs::remove_file(&dest); // our own copy
+            return Err(io_err("cannot write track.json (nothing was changed)", e));
+        }
+        self.load_record(id)
+    }
+
     /// The save transaction (plan 2.4). `lookup` resolves a pick token to the picked file.
     pub fn save_track(
         &self,
@@ -1327,8 +1369,10 @@ impl Repository {
         }
         let mut names = vec![TRACK_FILE.to_string()];
         names.extend(track_files(&m));
-        if dir.join(PLAYER_FILE).is_file() {
-            names.push(PLAYER_FILE.to_string());
+        for optional in [PLAYER_FILE, TABLATURE_FILE] {
+            if dir.join(optional).is_file() {
+                names.push(optional.to_string());
+            }
         }
         let missing: Vec<&String> = names.iter().filter(|n| !dir.join(n).is_file()).collect();
         if !missing.is_empty() {

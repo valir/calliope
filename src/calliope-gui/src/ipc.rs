@@ -23,7 +23,7 @@ use crate::repository::{
     self, DeleteResult, Library, RepoStatus, Repository, SaveResult, SaveTrackRequest, TrackPatch,
     TrackRef, UpdateResult, MAX_BATCH,
 };
-use crate::settings::{self, Settings, SettingsStore, Theme};
+use crate::settings::{self, PlayerHidden, Settings, SettingsStore, Theme};
 #[cfg(test)]
 use crate::tempo_store::FileTempoStore;
 use crate::tempo_store::TempoStore;
@@ -965,7 +965,7 @@ fn event_sink(events: tauri::ipc::Channel<EditorEvent>) -> EventSink {
 
 // ---- Tauri commands ----
 
-fn home(app: &tauri::AppHandle) -> Option<PathBuf> {
+pub(crate) fn home(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path().home_dir().ok()
 }
 
@@ -976,7 +976,7 @@ fn default_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("no data directory: {e}"))
 }
 
-async fn blocking<T, F>(f: F) -> Result<T, String>
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -1434,6 +1434,16 @@ pub fn get_settings(store: tauri::State<'_, SettingsStore>) -> Settings {
 pub fn set_theme(store: tauri::State<'_, SettingsStore>, theme: Theme) -> Result<Settings, String> {
     store
         .set_theme(theme)
+        .map_err(|e| format!("could not save settings: {e}"))
+}
+
+#[tauri::command]
+pub fn set_player_hidden(
+    store: tauri::State<'_, SettingsStore>,
+    hidden: PlayerHidden,
+) -> Result<Settings, String> {
+    store
+        .set_player_hidden(hidden)
         .map_err(|e| format!("could not save settings: {e}"))
 }
 

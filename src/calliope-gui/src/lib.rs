@@ -38,6 +38,8 @@ pub mod settings;
 pub mod speed;
 pub mod stem_audio;
 pub(crate) mod stretch;
+pub mod tablature_ipc;
+pub mod tablature_state;
 pub mod tempo_detect;
 pub mod tempo_map;
 pub mod tempo_store;

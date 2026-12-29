@@ -218,6 +218,9 @@ pub fn validate_file_name(name: &str) -> Result<(), String> {
     if name == "player.json" {
         return Err("\"player.json\" is reserved".into());
     }
+    if name == "tablature.json" {
+        return Err("\"tablature.json\" is reserved".into());
+    }
     if let Some(c) = name.chars().find(|c| {
         c.is_control() || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
     }) {
@@ -584,6 +587,8 @@ mod tests {
         assert!(validate_file_name("Slow Burn (live).gp5").is_ok());
         assert!(validate_file_name("track.json.bak").is_ok());
         assert!(validate_file_name("player.json.bak").is_ok());
+        assert!(validate_file_name("tablature.json").is_err());
+        assert!(validate_file_name("tablature.json.bak").is_ok());
     }
 
     #[test]

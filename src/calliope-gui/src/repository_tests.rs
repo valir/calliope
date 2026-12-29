@@ -2866,3 +2866,91 @@ fn save_after_an_export_keeps_exports_and_other_changes_still_conflict() {
     let e = env.repo.save_track(stale, &env.lookup()).unwrap_err();
     assert!(e.starts_with("conflict:"), "{e}");
 }
+
+#[test]
+fn add_tablature_appends_and_keeps_unknown_keys_and_exports() {
+    let env = Env::new();
+    env.track("aaa", &[]);
+    let json = env.dir("aaa").join("track.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    v["later"] = serde_json::json!({"x": 1});
+    v["exports"] = serde_json::json!({"rc5": {"memory": 3, "at": "2026-01-01T00:00:00Z"}});
+    fs::write(&json, serde_json::to_vec(&v).unwrap()).unwrap();
+
+    let first = env
+        .repo
+        .add_tablature("aaa", &env.outside.join("tab-new.gp5"))
+        .unwrap();
+    assert_eq!(first.tablatures, ["tab-new.gp5"]);
+    let second = env
+        .repo
+        .add_tablature("aaa", &env.outside.join("other.gp"))
+        .unwrap();
+    assert_eq!(second.tablatures, ["tab-new.gp5", "other.gp"]);
+    assert!(second.missing.is_empty());
+    assert_eq!(fs::read(env.dir("aaa").join("other.gp")).unwrap(), b"OTHER");
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    assert_eq!(after["later"], v["later"]);
+    assert_eq!(after["exports"], v["exports"]);
+    assert_eq!(list(&env.outside), env.before);
+}
+
+#[test]
+fn add_tablature_refuses_a_listed_name_in_another_case() {
+    let env = Env::new();
+    env.track("aaa", &["one.gp5"]);
+    let src = env.sources.join("ONE.gp5");
+    fs::write(&src, b"other content").unwrap();
+    let before = list(&env.dir("aaa"));
+    let e = env.repo.add_tablature("aaa", &src).unwrap_err();
+    assert_eq!(
+        e,
+        "\"ONE.gp5\" is already in this track. Update it in the Library."
+    );
+    assert_eq!(list(&env.dir("aaa")), before);
+}
+
+#[test]
+fn add_tablature_never_overwrites_an_unlisted_file() {
+    let env = Env::new();
+    env.track("aaa", &[]);
+    fs::write(env.dir("aaa").join("other.gp"), b"PRECIOUS").unwrap();
+    assert!(env
+        .repo
+        .add_tablature("aaa", &env.outside.join("other.gp"))
+        .is_err());
+    assert_eq!(
+        fs::read(env.dir("aaa").join("other.gp")).unwrap(),
+        b"PRECIOUS"
+    );
+}
+
+#[test]
+fn add_tablature_removes_the_copy_when_track_json_cannot_be_written() {
+    let env = Env::new();
+    env.track("aaa", &["one.gp5"]);
+    let dir = env.dir("aaa");
+    let before = list(&dir);
+    let json = fs::read(dir.join("track.json")).unwrap();
+    fsutil::FAIL_WRITE_OF.with(|f| *f.borrow_mut() = Some("track.json".into()));
+    let r = env.repo.add_tablature("aaa", &env.outside.join("other.gp"));
+    fsutil::FAIL_WRITE_OF.with(|f| *f.borrow_mut() = None);
+    assert!(r.unwrap_err().contains("cannot write track.json"));
+    assert_eq!(list(&dir), before);
+    assert_eq!(fs::read(dir.join("track.json")).unwrap(), json);
+}
+
+#[test]
+fn export_copies_tablature_json_when_present() {
+    let env = Env::new();
+    env.track("aaa", &["one.gp5"]);
+    let dest = env.outside.join("exports");
+    fs::create_dir(&dest).unwrap();
+    let a = env.repo.export_track("aaa", &dest).unwrap();
+    assert!(!a.join("tablature.json").exists());
+    let text = b"{\"schema_version\": 1}";
+    fs::write(env.dir("aaa").join("tablature.json"), text).unwrap();
+    let b = env.repo.export_track("aaa", &dest).unwrap();
+    assert_eq!(fs::read(b.join("tablature.json")).unwrap(), text);
+    fs::remove_dir_all(&dest).unwrap();
+}
