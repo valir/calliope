@@ -9,7 +9,8 @@ import { mergeTracks } from './library-state.svelte';
 import { moveTop, pageDown, pageUp, rowsThatFit, stepZoom } from './tab-paging';
 import { openTab, TabError, type TabFile, type TabLayout } from './tab-sheet';
 
-const WRITE_DELAY_MS = 500;
+// Short: the app does not handle the closing of its window, so what still waits then is lost.
+const WRITE_DELAY_MS = 50;
 
 export interface TabSheet {
   file: TabFile;
@@ -106,7 +107,7 @@ export function flushTab(): Promise<void> {
   return writes;
 }
 
-/** Joins a change with the ones of the last 500 ms. */
+/** Joins a change with the ones that follow at once (a held key). */
 function remember(id: string, change: TabChange): void {
   if (pending && pending.id !== id) void flushTab();
   const p: Pending = (pending ??= { id, lanes: {} });
@@ -198,13 +199,12 @@ function readReason(message: string): string {
 
 function fail(name: string, reason: string, message: string, detail: string): void {
   tab.error = message;
-  tab.file = null;
   tab.sheet = null;
   tab.added = null;
   log(`tab failed name=${name} reason=${reason} detail=${detail.replace(/\s+/g, ' ')}`);
 }
 
-/** A file that opened can still fail when it is laid out or drawn. */
+/** A file that opened can still fail when it is laid out or drawn: it is kept, to try another lane or zoom. */
 export function failTab(name: string, err: unknown): void {
   if (err instanceof TabError) fail(name, err.reason, err.message, err.detail);
   else fail(name, 'damaged', `${name} is damaged or not a tablature Calliope can read.`, clean(err));
@@ -229,7 +229,9 @@ async function loadFile(): Promise<void> {
   try {
     bytes = await readTablature(id, name);
   } catch (err) {
-    if (n === fileLoad) fail(name, readReason(clean(err)), clean(err), clean(err));
+    if (n !== fileLoad) return;
+    tab.file = null;
+    fail(name, readReason(clean(err)), clean(err), clean(err));
     return;
   }
   if (n !== fileLoad) return;
@@ -240,7 +242,9 @@ async function loadFile(): Promise<void> {
     tab.file = file;
     log(`tab open name=${name} bars=${file.bars} lanes=${file.lanes.length} lane=${shownLane()} parse_ms=${Math.round(performance.now() - start)}`);
   } catch (err) {
-    if (n === fileLoad) failTab(name, err);
+    if (n !== fileLoad) return;
+    tab.file = null;
+    failTab(name, err);
   }
 }
 
@@ -253,6 +257,7 @@ export function retryFailedTab(): void {
 
 export function chooseTab(name: string): void {
   if (!tab.trackId || name === shownName()) return;
+  tab.addError = '';
   tab.active = name;
   remember(tab.trackId, { active: name });
   void loadFile();
@@ -260,6 +265,7 @@ export function chooseTab(name: string): void {
 
 export function chooseLane(lane: number): void {
   if (!tab.trackId || !tab.file || lane === shownLane()) return;
+  tab.addError = '';
   tab.lanes[tab.file.name] = lane;
   remember(tab.trackId, { lane: { name: tab.file.name, lane } });
 }
@@ -267,6 +273,7 @@ export function chooseLane(lane: number): void {
 export function zoomTab(dir: -1 | 1): void {
   const zoom = stepZoom(tab.zoom, dir);
   if (!tab.trackId || zoom === tab.zoom) return;
+  tab.addError = '';
   tab.zoom = zoom;
   remember(tab.trackId, { zoom });
 }
@@ -320,7 +327,10 @@ export function showAdded(): void {
 }
 
 /** Whether there is anything to move through: false leaves the wheel to the pane. */
-export const canMoveTab = (): boolean => tabRows().heights.some((h) => h <= tab.space);
+export function canMoveTab(): boolean {
+  const { heights, top, shown } = tabRows();
+  return heights.some((h) => h <= tab.space) && !(top === 0 && shown === heights.length);
+}
 
 function goTo(row: number): void {
   const found = tab.sheet?.layout.rows[row];

@@ -60,6 +60,9 @@ export class TabError extends Error {
 /** The largest size a compressed file may unpack to. */
 const MAX_DECODED_BYTES = 32 * 1024 * 1024;
 
+/** alphaTab unpacks every entry of a zip, each up to the size above; real files have about 25. */
+const MAX_ZIP_ENTRIES = 64;
+
 const CONVERT = 'Open it in TuxGuitar and save it as .gp5, then add that file.';
 
 /** alphaTab cannot read `oklch`, so the colours of the themes are given here. */
@@ -75,6 +78,15 @@ const damaged = (name: string, error: unknown): TabError =>
     error instanceof Error ? error.message : String(error),
   );
 
+/** Zip data with more local file headers (`PK\x03\x04`) than a tab has. */
+function tooManyEntries(bytes: Uint8Array): boolean {
+  let entries = 0;
+  for (let i = bytes.indexOf(0x50); i >= 0 && entries <= MAX_ZIP_ENTRIES; i = bytes.indexOf(0x50, i + 1)) {
+    if (bytes[i + 1] === 0x4b && bytes[i + 2] === 3 && bytes[i + 3] === 4) entries++;
+  }
+  return entries > MAX_ZIP_ENTRIES;
+}
+
 export async function openTab(name: string, bytes: Uint8Array): Promise<TabFile> {
   // Checked first: alphaTab would try its slow text reader on anything it does not know.
   const format = tabFormat(name, bytes);
@@ -83,6 +95,8 @@ export async function openTab(name: string, bytes: Uint8Array): Promise<TabFile>
     throw new TabError('unsupported', `Calliope cannot show ${kind}. ${CONVERT}`);
   }
   if (format === 'unknown') throw damaged(name, 'unknown content');
+  // Only data that starts as a zip is unpacked.
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && tooManyEntries(bytes)) throw damaged(name, 'too many zip entries');
 
   const core = await import('@coderline/alphatab/core');
   let score: AlphaTab.model.Score;

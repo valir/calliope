@@ -10,7 +10,7 @@ import { resetPlayer } from '$lib/player-state.svelte';
 import { resetExport } from '$lib/export-state.svelte';
 import { resetLoopExport } from '$lib/loop-export.svelte';
 import { lib, resetLibrary, selectTrack } from '$lib/library-state.svelte';
-import { pageTab, resetTab, tab, tabRows, zoomTab } from '$lib/tab-state.svelte';
+import { chooseLane, failTab, pageTab, resetTab, tab, tabRows, zoomTab } from '$lib/tab-state.svelte';
 import { PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
 import type { TabView, TrackRecord } from '$lib/ipc';
 
@@ -188,6 +188,20 @@ describe('no tablature', () => {
     expect(error.closest('[data-testid="player-header"]')).not.toBeNull();
   });
 
+  it('drops the refusal at the next choice of zoom, lane or file', async () => {
+    await show([track(1, ['band.gp', 'solo.gp'])]);
+    await opened('band.gp');
+    add = () => {
+      throw 'refused';
+    };
+    for (const choose of [() => press('zoom-in'), () => pick('Lane', 'Bass'), () => pick('Tablature file', 'solo.gp')]) {
+      await press('tab-add');
+      expect(await screen.findByTestId('tab-add-error')).toBeTruthy();
+      await choose();
+      expect(testid('tab-add-error')).toBeNull();
+    }
+  });
+
   it.each([
     ['browse', []],
     ['tab-add', ['solo.gp']],
@@ -336,16 +350,17 @@ describe('what is remembered', () => {
     await waitFor(() => expect(stored[t.id].zoom).toBe(200));
   });
 
-  it('joins the writes of 500 ms and writes at once when the track changes or the view is left', async () => {
+  it('joins the writes that follow at once, writes them soon, and at once when the track changes or the view is left', async () => {
     const one = track(1, ['band.gp']);
     const two = track(2, ['solo.gp']);
     await show([one, two]);
     await opened('band.gp');
-    await press('zoom-in');
-    await press('zoom-in');
-    await pick('Lane', 'Bass');
+    zoomTab(1);
+    zoomTab(1);
+    chooseLane(3);
     expect(of('set_tablature_view')).toEqual([]);
-    await sleep(600);
+    // Soon: nothing flushes when the window is closed.
+    await sleep(150);
     expect(of('set_tablature_view')).toEqual([{ id: one.id, change: { zoom: 120, lane: { name: 'band.gp', lane: 3 } } }]);
 
     await press('zoom-out');
@@ -415,6 +430,13 @@ describe('rows', () => {
     resize(376, 5);
     await sleep(0);
     expect((await wheel(-100)).taken).toBe(false);
+    // With all rows in view from the first there is nothing to move through either.
+    resize(376, 100000);
+    await sleep(0);
+    tab.topBar = 0;
+    await sleep(0);
+    expect(tabRows().shown).toBe(tabRows().heights.length);
+    expect((await wheel(100)).taken).toBe(false);
   });
 
   it('moves a row per wheel notch, whatever its pixel delta is', async () => {
@@ -521,6 +543,23 @@ describe('files that cannot be shown', () => {
     expect(screen.getByTestId('tab-error').textContent).toBe(text);
     expect(screen.getByTestId('tab-error').closest('[data-testid="player-header"]')).not.toBeNull();
     expect(screen.getByTestId('hide-panels').getAttribute('data-amber')).toBe('false');
+  });
+});
+
+describe('a lane that cannot be laid out or drawn', () => {
+  it('keeps the file and its dropdowns, and the next lane, zoom or file is shown', async () => {
+    await show([track(1, ['band.gp', 'solo.gp'])]);
+    await opened('band.gp');
+    for (const choose of [() => pick('Lane', 'Bass'), () => press('zoom-in'), () => pick('Tablature file', 'solo.gp')]) {
+      failTab('band.gp', new Error('no layout'));
+      await sleep(0);
+      expect(screen.getByTestId('tab-message').textContent).toContain('band.gp is damaged');
+      expect(rowElements()).toHaveLength(0);
+      expect(screen.getByRole('button', { name: 'Lane' })).toBeTruthy();
+      await choose();
+      await waitFor(() => expect(rowElements().length).toBeGreaterThan(0));
+      expect(testid('tab-message')).toBeNull();
+    }
   });
 });
 

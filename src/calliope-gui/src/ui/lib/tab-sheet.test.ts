@@ -57,6 +57,29 @@ describe('openTab', () => {
   });
 });
 
+describe('a zip with many entries', () => {
+  /** `count` empty stored entries in front of the fixture's own: alphaTab reads such a file. */
+  function padded(count: number): Uint8Array {
+    const entry = new Uint8Array(30);
+    entry.set([0x50, 0x4b, 3, 4]);
+    const file = fixture('band.gp');
+    const bytes = new Uint8Array(count * entry.length + file.length);
+    for (let i = 0; i < count; i++) bytes.set(entry, i * entry.length);
+    bytes.set(file, count * entry.length);
+    return bytes;
+  }
+  const own = fixture('band.gp').join(',').split('80,75,3,4').length - 1;
+
+  it('is read with 64 entries and refused as damaged with 65', async () => {
+    expect((await openTab('band.gp', padded(64 - own))).bars).toBe(40);
+    await expect(openTab('band.gp', padded(65 - own))).rejects.toMatchObject({
+      reason: 'damaged',
+      message: damaged('band.gp'),
+      detail: 'too many zip entries',
+    });
+  });
+});
+
 /** All coordinates of a path's `d`, as [x, y] pairs. */
 function points(d: string): [number, number][] {
   // An arc is written `A rx,ry rotation flag,flag x,y`: only its end point is a place.

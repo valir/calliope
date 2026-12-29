@@ -11,3 +11,6 @@ task 8 | the tablature box | implementer (sonnet) | done; orchestrator: 4 px abo
 task 9 | keys | implementer (sonnet) | done; changed tests, to plan 2.9: PlayerView (Space on slider and tree), acceptance_player (Home/End on a button), WaveformView (Backspace); orchestrator: the Train popover closed with the mouse gives the focus away too
 task 10 | on the real screen | implementer (sonnet) | done; faults fixed: one row per wheel notch, a row in state B at 1024x640 with the tree; changed tests: PlayerHeader (min-h on tab-area), player_speed (wheel position); orchestrator: test-gui.sh unsets I3SOCK (a run had sent i3 commands to the user's i3)
 task 11 | documentation | implementer (sonnet) | done; orchestrator: the "no room" advice fits what is hidden
+GUI suite | whole suite after task 11, 3 apps at a time | orchestrator | passed (a first run was spoiled by a cargo test running beside it, which rebuilt the app without its test hooks)
+reviewer | base..task 11 | reviewer | APPROVED, 5 minor findings
+fix round 1 | the 5 minor findings | implementer (sonnet) | done; choices are written after 50 ms instead of 500 ms

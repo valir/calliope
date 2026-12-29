@@ -60,6 +60,8 @@
         tab.sheet = null;
         return;
       }
+      // A file that is here has only failed to be laid out or drawn: this is a new try.
+      tab.error = '';
       const start = performance.now();
       try {
         const layout = layoutTab(file, lane, w, zoom, dark);
@@ -112,7 +114,7 @@
   });
 
   function onWheel(e: WheelEvent): void {
-    // Without rows the wheel scrolls the pane as everywhere.
+    // With nothing to move through the wheel scrolls the pane as everywhere.
     if (!canMoveTab() || e.ctrlKey) return;
     e.preventDefault();
     // WebKitGTK gives a notch a `deltaY` that grows with the window's height (86 px at 800); `wheelDeltaY`

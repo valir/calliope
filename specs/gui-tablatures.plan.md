@@ -152,7 +152,7 @@ set_player_hidden(hidden) -> Settings                                          /
 - The webview merges the record (`mergeTracks`) and makes the new file the active one.
 - **While the Library edits this track** (`lib.mode === 'edit'`), Browse and Add are disabled, title "Finish editing the track in the Library first": the edit would
   end in a conflict.
-- Zoom, lane and active file are written 500 ms after the last change, and at once when the track changes or the view is left.
+- Zoom, lane and active file are written 50 ms after the last change (500 ms until the review: closing the window right after a change lost it), and at once when the track changes or the view is left.
 
 ### 2.7 Layout: three states
 
