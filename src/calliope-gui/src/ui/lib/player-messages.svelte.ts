@@ -2,6 +2,7 @@
 import { ui } from './app-state.svelte';
 import { loopExportLine } from './loop-export.svelte';
 import { pl } from './player-state.svelte';
+import { tab } from './tab-state.svelte';
 
 export interface PlayerMessage {
   text: string;
@@ -26,6 +27,11 @@ export function playerMessages(): PlayerMessage[] {
   add(pl.snap?.note, false, 'player-note');
   const line = loopExportLine();
   if (line) add(line.text, line.error, 'loop-export-line');
+
+  // The tablature box. What is about the file is shown there, unless it has no room for text.
+  add(tab.note, false, 'tab-note');
+  add(tab.addError, true, 'tab-add-error');
+  if (tab.space >= 0 && tab.space < 28) add(tab.error, true, 'tab-error');
 
   // Sections and Loops.
   if (ui.playerHidden !== 'none') {

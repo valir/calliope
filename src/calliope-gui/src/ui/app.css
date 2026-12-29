@@ -150,6 +150,10 @@
 	dominant-baseline: alphabetic;
 	white-space: pre;
 }
+/* The stem of a tempo note in the first row reaches a little above its picture. */
+.tab-row svg {
+	overflow: visible;
+}
 .tab-row .at {
 	font-family: 'Bravura';
 	font-size: 36px;

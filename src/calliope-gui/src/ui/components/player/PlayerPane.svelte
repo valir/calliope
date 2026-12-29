@@ -5,12 +5,13 @@
   import {
     pl, targetSection, selectSection, editSectionBpm, commitSectionBpm, cancelSectionBpm, startAdd, removeChange, moveChange, seekClick,
   } from '$lib/player-state.svelte';
-  import HideButtons from './HideButtons.svelte';
+  import TablatureBox from './TablatureBox.svelte';
   import LoopsSection from './LoopsSection.svelte';
   import PlaybackSection from './PlaybackSection.svelte';
   import WaveformView from './WaveformView.svelte';
   import SectionsSection from './SectionsSection.svelte';
   import PlayerHeader from './PlayerHeader.svelte';
+  import { tab } from '$lib/tab-state.svelte';
 
   const loops = $derived(pl.snap?.loops ?? []);
   const hidden = $derived(ui.playerHidden);
@@ -27,10 +28,11 @@
 
   // Logs the pane's overflow, width and whether Loops sits beside Sections once its size has settled.
   let pane = $state<HTMLElement | null>(null);
-  // Set while mounted; the layout is also logged when the hide state changes.
+  // Set while mounted; the layout is also logged when the hide state or the box's controls change.
   let relayout = $state.raw<(() => void) | null>(null);
   $effect(() => {
-    void hidden;
+    // The box's controls change without a change of size.
+    void [hidden, tab.files.length, tab.file];
     relayout?.();
   });
   onMount(() => {
@@ -71,12 +73,7 @@
 
 <section bind:this={pane} aria-label="Player" class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-4">
   <PlayerHeader />
-  <!-- The tab's room. With panels hidden it keeps at least its top row and 11 rem for a row of the tab. -->
-  <div class="@container flex flex-1 flex-col rounded-lg border border-border {hidden === 'none' ? '' : 'min-h-[calc(13.75rem+2px)]'}" data-testid="tab-box">
-    <div class="flex h-[2.75rem] shrink-0 items-center justify-end gap-2" data-testid="tab-top-row">
-      <HideButtons />
-    </div>
-  </div>
+  <TablatureBox />
   <!-- Hidden parts stay mounted: Loops owns the overwrite question and the export's status. -->
   <div class="contents" hidden={hidden === 'all'} data-hides="all">
     <WaveformView
