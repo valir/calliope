@@ -15,3 +15,5 @@ GUI suite | whole suite after task 11, 3 apps at a time | orchestrator | passed 
 reviewer | base..task 11 | reviewer | APPROVED, 5 minor findings
 fix round 1 | the 5 minor findings | implementer (sonnet) | done; choices are written after 50 ms instead of 500 ms
 tester | all 12 requirements | tester | PASS; formats .gp3-5, .gpx and MusicXML proven with files we made; 2 low findings, no fix needed
+GUI suite | whole suite on the final code | orchestrator | 90 of 90
+report | specs/gui-tablatures.report.md | orchestrator | done
