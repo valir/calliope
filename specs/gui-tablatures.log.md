@@ -4,3 +4,4 @@ task 1 | alphaTab, its font and licences, the fixtures | implementer (sonnet) | 
 task 2 | the setting player_hidden | local (qwen4) | done, right first time
 task 3 | tabFormat | local (qwen4) | done, right first time; orchestrator: decode 16 bytes only, comment
 task 4 | tab-paging | local (qwen4) | done, right first time, equal to the reference on 600,000 random cases; orchestrator: comments
+task 6 | tab-sheet and tab-svg | implementer (sonnet) | done; the owner's 18 files open and lay out, every bar inside the width (temporary test, removed)
