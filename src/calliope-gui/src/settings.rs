@@ -12,6 +12,18 @@ pub enum Theme {
     Light,
 }
 
+/// What the Player hides to give the tablature its room, for all tracks.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayerHidden {
+    #[default]
+    None,
+    /// Sections and Loops.
+    Panels,
+    /// Also Playback and the waveform.
+    All,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct Settings {
@@ -38,6 +50,8 @@ pub struct Settings {
     /// Root of the Tascam drive chosen last (the loop export uses it without a dialog while it
     /// still holds `MUSIC`); `None` = none yet.
     pub tascam_dir: Option<PathBuf>,
+    /// What the Player hides.
+    pub player_hidden: PlayerHidden,
 }
 
 /// Longest accepted `edge_ai_url`.
@@ -145,6 +159,15 @@ pub fn load(path: &Path) -> Settings {
             Ok(t) => s.theme = t,
             Err(e) => eprintln!(
                 "calliope: invalid theme in {}: {e}; using default",
+                path.display()
+            ),
+        }
+    }
+    if let Some(v) = obj.get("player_hidden") {
+        match serde_json::from_value::<PlayerHidden>(v.clone()) {
+            Ok(h) => s.player_hidden = h,
+            Err(e) => eprintln!(
+                "calliope: invalid player_hidden in {}: {e}; using default",
                 path.display()
             ),
         }
@@ -264,6 +287,15 @@ impl SettingsStore {
         Ok(next)
     }
 
+    pub fn set_player_hidden(&self, hidden: PlayerHidden) -> std::io::Result<Settings> {
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = cur.clone();
+        next.player_hidden = hidden;
+        save(&self.path, &next)?;
+        *cur = next.clone();
+        Ok(next)
+    }
+
     pub fn set_repository_root(&self, root: Option<PathBuf>) -> std::io::Result<Settings> {
         let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = cur.clone();
@@ -377,7 +409,7 @@ mod tests {
     fn json_shape() {
         assert_eq!(
             serde_json::to_string(&light()).unwrap(),
-            r#"{"theme":"light","repository_root":null,"edge_ai_url":null,"keep_original":false,"last_import_dir":null,"rc5_dir":null,"export_dir":null,"rc5_memory":null,"rc500_dir":null,"rc500_memory":null,"tascam_dir":null}"#
+            r#"{"theme":"light","repository_root":null,"edge_ai_url":null,"keep_original":false,"last_import_dir":null,"rc5_dir":null,"export_dir":null,"rc5_memory":null,"rc500_dir":null,"rc500_memory":null,"tascam_dir":null,"player_hidden":"none"}"#
         );
         let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(s, light());
@@ -647,6 +679,33 @@ mod tests {
         store.set_rc5_dir(None).unwrap();
         store.set_rc5_memory(None).unwrap();
         assert_eq!(SettingsStore::open(q).get(), Settings::default());
+    }
+
+    #[test]
+    fn player_hidden_roundtrip_and_lenient() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        for (text, want) in [
+            (r#""none""#, PlayerHidden::None),
+            (r#""panels""#, PlayerHidden::Panels),
+            (r#""all""#, PlayerHidden::All),
+            (r#""All""#, PlayerHidden::None),
+            (r#""""#, PlayerHidden::None),
+            ("null", PlayerHidden::None),
+            ("true", PlayerHidden::None),
+        ] {
+            std::fs::write(&p, format!(r#"{{"theme":"light","player_hidden":{text}}}"#)).unwrap();
+            let s = load(&p);
+            assert_eq!((s.theme, s.player_hidden), (Theme::Light, want), "{text}");
+        }
+        let q = d.path().join("cfg/s.json");
+        let store = SettingsStore::open(q.clone());
+        assert_eq!(store.get().player_hidden, PlayerHidden::None);
+        store.set_player_hidden(PlayerHidden::All).unwrap();
+        assert_eq!(
+            SettingsStore::open(q).get().player_hidden,
+            PlayerHidden::All
+        );
     }
 
     #[test]

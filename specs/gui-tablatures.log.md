@@ -1,3 +1,4 @@
 base: e2781f0
 architect | plan, approved by the owner 2026-12-30 | architect | done
 task 1 | alphaTab, its font and licences, the fixtures | implementer (sonnet) | done (36px, not 34px: alphaTab 1.10 lays out for it)
+task 2 | the setting player_hidden | local (qwen4) | done, right first time
