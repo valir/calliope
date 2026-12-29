@@ -587,9 +587,9 @@ describe('loops', () => {
       expect(status().title).toBe('Export done');
     });
 
-    it('shows the result, a refusal and the picked folder in the placeholder box', async () => {
+    it('shows the result, a refusal and the picked folder in the header row', async () => {
       await open(withTempo());
-      const box = () => within(screen.getByTestId('placeholder'));
+      const box = () => within(screen.getByTestId('player-header'));
       await fireEvent.click(tascam());
       await waitFor(() => expect(tascam().textContent).toBe('Cancel'));
       applyEvent({ phase: 'done', path: PATH, clipped: 0, root: '/r', records: [], info_error: null });
@@ -598,8 +598,8 @@ describe('loops', () => {
       expect(line()!.textContent).toBe(`Written to ${PATH}. Eject the Tascam before you unplug it.`);
       expect(line()!.title).toBe(line()!.textContent);
       expect(line()!.getAttribute('role')).toBe('status');
-      expect(line()!.className).toContain('line-clamp-2');
-      expect(screen.queryByText(/The tablature will be shown here/)).toBeNull();
+      expect(line()!.parentElement!.className).toContain('line-clamp-2');
+      expect(screen.queryByTestId('player-title')).toBeNull();
 
       refusal = 'No MUSIC folder';
       await fireEvent.click(tascam());
@@ -614,11 +614,12 @@ describe('loops', () => {
       expect(line()!.getAttribute('role')).toBe('status');
       expect(status().textContent).toBe('');
 
-      // With another message each takes one line.
+      // With another message both share one line, the whole text as title.
       pl.audioError = 'No audio device';
       await flush();
-      expect(line()!.className).toContain('line-clamp-1');
-      expect(box().getByText('No audio device').className).toContain('truncate');
+      expect(line()!.parentElement!.className).toContain('truncate');
+      expect(line()!.parentElement!.textContent).toBe('No audio device · Tascam folder: /media/T');
+      expect(box().getByText('No audio device').title).toBe('No audio device · Tascam folder: /media/T');
     });
 
     it('asks before replacing, naming the file; the question is dropped with the group', async () => {
@@ -726,11 +727,11 @@ describe('player.json problems', () => {
     await flush();
     expect(screen.getByTestId('player-note').textContent).toContain('read-only');
     expect(screen.getByTestId('player-state-error').textContent).toContain('Could not save');
-    expect(screen.getByTestId('placeholder').className).toContain('min-h-fit');
+    expect(screen.getByTestId('player-header').className).toContain('h-[59px]');
   });
 
-  it('shows the loading, load error and audio error texts inside the placeholder box', async () => {
-    const box = () => within(screen.getByTestId('placeholder'));
+  it('shows the loading, load error and audio error texts in the header row', async () => {
+    const box = () => within(screen.getByTestId('player-header'));
     await open(withTempo());
     pl.status = 'loading';
     pl.progress = 0.4;
@@ -744,8 +745,8 @@ describe('player.json problems', () => {
     pl.audioError = 'No sound device';
     await flush();
     expect(box().getByRole('alert').textContent).toBe('No sound device');
-    expect(screen.getByTestId('placeholder').className).toContain('min-h-fit');
-    expect(box().queryByText(/gui-tablatures/)).toBeNull();
+    expect(screen.getByTestId('player-header').className).toContain('h-[59px]');
+    expect(box().queryByTestId('player-title')).toBeNull();
   });
 
   it('shows Loop On unpressed while it is disabled on a loop without an end', async () => {

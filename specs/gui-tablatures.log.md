@@ -6,3 +6,4 @@ task 3 | tabFormat | local (qwen4) | done, right first time; orchestrator: decod
 task 4 | tab-paging | local (qwen4) | done, right first time, equal to the reference on 600,000 random cases; orchestrator: comments
 task 6 | tab-sheet and tab-svg | implementer (sonnet) | done; the owner's 18 files open and lay out, every bar inside the width (temporary test, removed)
 task 5 | tablature.json and the commands | implementer (sonnet) | done
+task 7 | header, messages and the hide states | implementer (sonnet) | done; orchestrator: acceptance_frontend no longer expects the Player placeholder text

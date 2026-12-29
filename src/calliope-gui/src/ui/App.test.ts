@@ -114,6 +114,17 @@ describe('App shell', () => {
     expect(current.map((b) => b.getAttribute('aria-label'))).toEqual(['Player']);
   });
 
+  it('the start-up loads what the Player hides from the settings', async () => {
+    mockIPC((cmd) => (cmd === 'get_settings' ? { theme: 'dark', player_hidden: 'all' } : undefined));
+    const root = document.body.appendChild(document.createElement('div'));
+    root.id = 'app';
+    await import('./main');
+    await waitFor(() => expect(ui.playerHidden).toBe('all'));
+    await waitFor(() => expect(root.childElementCount).toBeGreaterThan(0));
+    ui.playerHidden = 'none';
+    root.remove();
+  });
+
   it('logs ready once and view on change only', async () => {
     render(App);
     const msgs = () => calls.filter((c) => c.cmd === 'frontend_log').map((c) => (c.args as { message: string }).message);

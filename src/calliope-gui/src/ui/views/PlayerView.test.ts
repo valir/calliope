@@ -38,7 +38,7 @@ describe('Player view', () => {
     await waitFor(() => expect(screen.queryAllByRole('treeitem').length).toBeGreaterThan(0));
     expect(commands).toContain('list_tracks');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Player');
-    expect(screen.getByTestId('placeholder').textContent).toContain('gui-tablatures');
+    expect(screen.getByTestId('tab-box')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     await tick();
     await fireEvent.click(screen.getByRole('treeitem', { name: /Glass Harbour$/ }));

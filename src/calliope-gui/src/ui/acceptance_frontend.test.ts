@@ -14,7 +14,6 @@ const FEATURES: Record<string, string[]> = {
   // Import has no placeholder any more: gui-stem-extraction replaced it with the real view.
   // The Stems tab is the real editor now (gui-backing-track-editor); the other tabs stay placeholders.
   Editor: ['gui-tablatures', 'gui-manipulate-backing-track'],
-  Player: ['gui-tablatures'],
 };
 let logs: string[] = [];
 
@@ -70,6 +69,7 @@ describe('acceptance: navigation (req 4, AC2, AC3)', () => {
         expect(text).toContain('Export...');
         expect(text).toContain('to BOSS RC-5');
       }
+      else if (name === 'Player') expect(main().querySelector('[data-testid="tab-box"]')).not.toBeNull();
       else if (name === 'Library') await waitFor(() => expect(main().textContent).toContain('No tracks in the repository yet.'));
       else for (const f of FEATURES[name]) expect(text).toContain(f);
     }

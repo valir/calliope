@@ -89,12 +89,12 @@ describe('AC2-4, 9: pane structure and the inactive state', () => {
     expect(input('bar1').disabled).toBe(true);
   });
 
-  it('a track with audio shows source dropdown, tablature placeholder, waveform and the four sections', async () => {
+  it('a track with audio shows source dropdown, tablature box, waveform and the four sections', async () => {
     snap = base();
     render(PlayerView);
     await openTrack(snap);
     expect(screen.getByRole('button', { name: 'Audio source' }).textContent).toContain('Backing');
-    expect(screen.getByTestId('placeholder')).toBeTruthy();
+    expect(screen.getByTestId('tab-box')).toBeTruthy();
     for (const g of ['BPM', 'Sections', 'Playback', 'Loops']) expect(screen.getByRole('group', { name: g })).toBeTruthy();
     expect(document.querySelector('canvas')).toBeTruthy();
     expect(btn('Playback', 'Play').disabled).toBe(false);
