@@ -14,6 +14,8 @@
   /** `wheelDeltaY` of one notch. */
   const WHEEL_TICK = 120;
 
+  const WAY_OUT = { none: 'Hide the panels (H) or zoom out.', panels: 'Hide all (H) or zoom out.', all: 'Zoom out.' };
+
   let area: HTMLDivElement;
   let rows: HTMLDivElement;
   let width = $state(0);
@@ -136,7 +138,7 @@
   <div class="absolute inset-x-0 -top-1 bottom-0 overflow-hidden pt-1">
     {#if tab.space >= TEXT_HEIGHT && (tab.error || noRoom())}
       <p class="px-3 py-1 text-base {tab.error ? 'text-destructive' : 'text-muted-foreground'}" role={tab.error ? 'alert' : 'status'} data-testid="tab-message">
-        {tab.error || 'No room for a row of the tab. Hide the panels (H) or zoom out.'}
+        {tab.error || `No room for a row of the tab. ${WAY_OUT[ui.playerHidden]}`}
       </p>
     {/if}
     <!-- Filled by the effect above; a cursor of a later feature goes into the same container. -->

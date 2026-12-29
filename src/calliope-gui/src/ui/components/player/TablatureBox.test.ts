@@ -241,9 +241,12 @@ describe('after Browse or Add', () => {
     ui.playerHidden = 'panels';
     await show([track(1, ['solo.gp'])]);
     await opened('solo.gp');
-    expect(screen.getByTestId('tab-message').textContent?.trim()).toBe(
-      'No room for a row of the tab. Hide the panels (H) or zoom out.',
-    );
+    const text = () => screen.getByTestId('tab-message').textContent?.trim();
+    expect(text()).toBe('No room for a row of the tab. Hide all (H) or zoom out.');
+    ui.playerHidden = 'all';
+    await waitFor(() => expect(text()).toBe('No room for a row of the tab. Zoom out.'));
+    ui.playerHidden = 'none';
+    await waitFor(() => expect(text()).toBe('No room for a row of the tab. Hide the panels (H) or zoom out.'));
   });
 });
 

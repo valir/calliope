@@ -53,14 +53,11 @@ Starts the Vite dev server with hot reload plus the debug app. It uses a dev-onl
 
 * Alt+1 ... Alt+7: Library, Import, Editor, Playlists, Player, Export, Settings
 * Ctrl+B: collapse navigation
-* Player (Alt+5): Space play/pause, b / e mark the loop start / end, Left / Right previous / next loop,
-  l or Shift+L loop on/off, Ctrl+L collapse the track tree, Ctrl+F search. The letter keys do nothing
-  while a field, button or the source dropdown has the focus. Home / End jump to the start / the end of
-  the selected section (also with the waveform focused, not while typing in the name box).
+* Player (Alt+5): see "Player keys" under Player; Ctrl+L collapses the track tree, Ctrl+F searches.
 * Player waveform (click it or Tab to it): Up / Down select a tempo section, Left / Right move the selected
   change by 1/64 beat, Shift+Left / Shift+Right by one beat (limit 4 beats from where it was detected or
-  added), Enter edits its BPM, Delete or Backspace removes the change, `a` adds one at the playhead.
-  Space, b, e and l keep their Player meaning.
+  added), Enter edits its BPM, Delete removes the change, `a` adds one at the playhead.
+  Space and the other Player keys keep their meaning (Backspace resets the speed).
 * Mix waveform (Editor) with detected tempo changes: click it or Tab to it, then Left / Right move the
   selected change by 1/64 beat, Shift+Left / Shift+Right by one beat (limit 4 beats from where it was
   detected), Up / Down select another change, Escape cancels a mouse drag.
@@ -72,6 +69,7 @@ The default folder is `~/.local/share/calliope/`; change it in Settings > Track 
 
 * `tracks/<track id>/track.json`: the track metadata (JSON, with a `schema_version`)
 * `tracks/<track id>/`: the audio file and the tablature files named in `track.json`
+* `tracks/<track id>/tablature.json`: the Player's choices for the tabs (file shown, lane, zoom)
 * `trash/`: deleted tracks and removed tablatures; Calliope never empties it
 * `calliope-repository.json`: marks the folder as a Calliope repository
 
@@ -197,6 +195,53 @@ Ctrl+L folds it to a narrow rail).
 * Audio output and tests: as for the Editor. To try it, copy `tests/fixtures/library-player` to a new
   folder and choose it in Settings.
 
+### Tablature
+
+The Player shows the selected track's tab above the waveform, also for a track without audio.
+
+* To add one: press "Browse..." (a track without a tab) or "Add tablature" and choose the file. It is copied into
+  the track, as with Add in the Library, and shown. Both are disabled while the Library edits the track. Updating,
+  exporting and removing tabs stay in the Library.
+* Formats that are shown: Guitar Pro (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`) and MusicXML (`.musicxml`, `.mxl`,
+  `.xml`), up to 8 MB.
+* TuxGuitar (`.tg`) and Power Tab (`.ptb`) files cannot be shown (the Library still takes them): open the file in
+  TuxGuitar, save it as `.gp5` and add that file.
+* Only tablature with rhythm marks is drawn. Lanes without strings, such as drums, are not offered. With several
+  lanes a second dropdown chooses one; at first it is the first guitar.
+* `-` and `+` zoom (50 to 200 %). The wheel and Page Up / Page Down move through the tab by whole rows. The tab
+  does not follow the music.
+* "Hide panels" hides Sections and Loops, "Hide all" also the waveform and Playback; the header row then shows the
+  loop and, with Hide all, playing or paused, position and speed. This is remembered for all tracks. The file shown,
+  the lane of each file and the zoom are remembered per track.
+
+### Player keys
+
+Press `?` in the Player for this list. The keys work with panels shown or hidden.
+
+| Key | Does |
+|---|---|
+| Space | play / pause |
+| S | stop: pause and go to the start |
+| `,` / `.` | Rew / FF 5 s |
+| `[` / `]` | slower / faster |
+| Backspace | speed back to 100 % |
+| P | play / stop the current loop |
+| L, Shift+L | Loop On |
+| C | Count-In of the loop |
+| T | Train on / off |
+| Left / Right | previous / next loop |
+| N | new loop |
+| B / E | mark the loop's start / end |
+| Home / End | start / end of the section |
+| M | metronome of the section |
+| `+` / `-` | zoom the tab |
+| Page Up / Page Down | move through the tab |
+| H | hide all / show all |
+
+A focused control keeps the keys it uses itself (a button Space and Enter; a dropdown, slider, the waveform and the
+track tree also the arrows and some others). Text fields, dialogs and open lists keep every key. After a mouse click
+on a button, Space plays again.
+
 ## Export
 
 The Export view (Alt+6) copies the backing track of the track selected in the tree to the BOSS RC-5 or BOSS RC-500
@@ -318,7 +363,7 @@ external tools: [`docs/licences.md`](../../docs/licences.md).
 
 ## Settings files
 
-* `~/.config/app.calliope.gui/settings.json` (theme, repository folder, edge-AI address, keep-original, last import folder, last RC-5 drive and export folder, last RC-5 memory, RC-500 drive and memory, Tascam drive)
+* `~/.config/app.calliope.gui/settings.json` (theme, repository folder, edge-AI address, keep-original, last import folder, last RC-5 drive and export folder, last RC-5 memory, RC-500 drive and memory, Tascam drive, what the Player hides)
 * `~/.config/app.calliope.gui/.window-state.json`
 * `~/.local/share/calliope/`: default track repository (see above)
 

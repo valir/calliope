@@ -1,3 +1,5 @@
+**Built as part of `gui-tablatures` (2026-12-30): "Hide panels", "Hide all" and the `H` key. Nothing is left to build; hiding single panels is not planned, so this draft can be closed.**
+
 # Hide the Player's panels (draft)
 
 Draft for later, not ready for `/build-spec`. Asked for by the owner on 2026-12-28,

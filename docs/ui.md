@@ -191,8 +191,9 @@
   A change moves in 1/64-beat steps, at most 4 beats from where it was detected or added; edits made
   while playing never stop the audio, and the clicks follow from the next beat. Keys with the waveform
   focused: Up/Down select a section, Left/Right move the change by 1/64 beat, Shift+Left/Right by a beat,
-  Enter edits the BPM, Delete or Backspace removes the change, `a` adds one at the playhead; Space,
-  `b`, `e`, `l` and Shift+L keep their Player meaning there. Clicking a label opens the BPM overlay: a
+  Enter edits the BPM, Delete removes the change, `a` adds one at the playhead; Space and the other
+  Player keys, the letters except `a` among them, keep their meaning there (gui-tablatures: Backspace
+  is the Player's speed reset). Clicking a label opens the BPM overlay: a
   small field over the label (for Add: at the playhead), prefilled and selected. Enter commits (20 to
   300; otherwise "Enter a BPM between 20 and 300" shows in the group's message line and the field stays),
   Escape or clicking away cancels, so nothing is added by accident.
@@ -235,7 +236,7 @@
   tempo of the section under the playhead times the speed; empty without a tempo). The box takes a whole number from 25
   to 200: Enter commits, Escape or leaving with a bad value drops the edit; a bad value (20, 250, text) is refused,
   the box gets a red border and the readout place shows "25-200 %" (nothing moves). The keys `[` and `]` step
-  slower and faster (ignored while a form control has the focus, like the other Player keys). All of it is disabled
+  slower and faster (who keeps which key: see the gui-tablatures bullet). All of it is disabled
   with a title that says why while a speed-training run is active (stop the loop first); `[` and `]` are refused then too. The pitch stays the same.
   Narrow panes (1024x640 with the tree shown, 412 px) wrap the group onto a second line inside the pane rather than
   clip it.
@@ -254,7 +255,7 @@
 - Name box: text up to 40 characters, trimmed. Enter or leaving the box saves, Escape drops the edit. While it
   has the focus it keeps the section it was focused for (the playhead moving does not change it). An empty
   name removes the name. The Player's letter keys and Space type normally in it.
-- Start / End (and the Home / End keys, which also work with the focus on the waveform or the page): jump to
+- Start / End (and the Home / End keys, which also work with the focus on the waveform, a button or the page): jump to
   the section's first beat or to its last frame (still inside the section, so pressing End again
   stays); while playing, playback continues without a gap.
 - Layout, measured by the `player layout` log (overflow = scrollHeight - clientHeight of the pane): at 1280x800 with
@@ -274,20 +275,17 @@
   cases. The training popover at 1280x800 tree folded is at about x 280-637, y 136-560; at 1024x640 (the pane scrolled to
   its end) at about x 284-636, y 15-433: inside the window.
 - (gui-play-backing-track, task 17) Player layout. Left the shared track tree (20 rem, Ctrl+L folds it to
-  a rail), right the pane: source row ("Play:" dropdown 15 rem wide, then the title), the dashed
-  tablature placeholder (it gives way first), the waveform (5 rem), then the control bar described above.
-  Nothing moves when state changes: the pane's messages (loading, errors, `player.json` notes, the export result)
-  take the placeholder text's place inside the box, and the groups have their own status and message lines.
-  The box is about 57 px high at 1280x800; hiding the panels to give it room is planned
-  (`specs/gui-player-hide-panels.md`).
+  a rail), right the pane: the header row ("Play:" dropdown 15 rem wide, then the title), the tablature box
+  (it gives way first), the waveform (5 rem), then the control bar described above. Nothing moves when
+  state changes: the pane's messages are in the header row, and the groups have their own status and
+  message lines (the box, the header and hiding the panels: see the gui-tablatures bullets).
 - Toggle buttons that are on (section Click and Count In, Loop On, loop Count-In) are filled amber
   with dark text in both themes. The `bg-amber-500!` form is needed because the outline button variant
   sets its own dark-theme fill. Waveform marks use `--primary` (amber); the current loop is solid, the
   others 55% opacity, a loop without an end is a start line only; the playhead is a 1 px foreground line.
-- Player keys: Space, b, e, Left, Right, l / Shift+L, Home / End, `[` / `]` (speed), Ctrl+L, Ctrl+F; they are ignored while a form
-  control or the select has the focus, so Space still presses a focused button. The waveform is the
-  exception: focused, it keeps Space, b, e, l and Shift+L, and uses the section keys above (Left and
-  Right move the selected change there, not the loop).
+- Player keys: the table and who keeps which key are in the gui-tablatures bullets; besides them Ctrl+L folds
+  the tree and Ctrl+F searches. With the waveform focused, Left and Right move the selected change, not the
+  loop.
 - Known limits: at 1024x640 the controls need scrolling (the pane scrolls by 891 px with the tree
   shown), and the unfilled part of the position slider is faint in the light theme (the slider is
   shared with the Editor).
@@ -406,8 +404,9 @@
     for a whole track started in the Export view), else the Training progress,
     else "Export done", "Export failed" (destructive colour) or "Export cancelled". The end of a track export is not told
     in the Player.
-  - **Full text** in the tablature box (`role="status"`, or `alert` and destructive colour for errors; two lines alone,
-    one line beside another message, full text as tooltip): "Written to <path>. Eject the Tascam before you unplug it.",
+  - **Full text** in the header row (`role="status"`, or `alert` and destructive colour for errors; up to two lines alone
+    with the panels shown,
+    else one line, full text as tooltip): "Written to <path>. Eject the Tascam before you unplug it.",
     "Export failed: <message>", "Export cancelled; nothing was written.", "Tascam folder: <path>", "Folder not changed:
     <message>". Selecting another track clears it.
   - **Folder and question:** the first export opens "Choose the Tascam drive (the folder that holds MUSIC)"; afterwards
@@ -446,3 +445,71 @@
   | C | 669, 4 rows | 669, 4 rows | 509, 3 rows | 509, 2 rows |
 
   A wheel notch is one row in every window size.
+- (gui-tablatures) **Tablature box.** It takes the space between the header row and the waveform, with a solid
+  border (test id `tab-box`). Its top row (controls 2.75 rem high): the file dropdown, "Add tablature", the lane
+  dropdown (only with more than one lane), `-`, the zoom in percent and `+` (50 to 200 % in steps of 10), and at
+  the right "Hide panels" / "Show panels" and "Hide all" / "Show all". Without a tab the row reads "No tablature
+  for this track." with "Browse...". Below 50 rem of box width "Add tablature" and the hide buttons are icons with
+  the same label and title; below 26 rem the row wraps into two. "Browse..." and "Add tablature" are disabled while
+  the Library edits the track (title "Finish editing the track in the Library first").
+  - Under the top row are whole rows of the tab only, tablature with rhythm marks. The wheel moves one row per
+    notch, Page Down / Page Up by what fits; zoom, resizing and hiding keep the first bar of the top row in the top
+    row. With no room for one row the box says "No room for a row of the tab." and what helps (if there is room for
+    that line): "Hide the panels (H) or zoom out.", with panels hidden "Hide all (H) or zoom out.", with all hidden
+    "Zoom out."; with the panels shown, "Hide panels" is amber.
+  - A file that cannot be shown stays in the dropdown; the box says why in the destructive colour (in the header
+    row when the box has no room for text).
+  - After Browse or Add, when no row fits, the panels are hidden, so that the new file is seen.
+  - alphaTab draws its logo in the first row of longer songs. It stays complete and uncovered.
+- (gui-tablatures) **Hiding panels**, remembered for all tracks. A: all panels shown. B "Hide panels": Sections and
+  Loops are gone. C "Hide all": also the waveform and Playback. With panels hidden the rows area is at least
+  10.75 rem high, so the pane may scroll in small windows (see the measured heights above).
+- (gui-tablatures) **Header row**, a fixed height per state, so a message never moves the tab. A (59 px): "Play:",
+  the source dropdown, then the title. B (59 px): the dropdown and the loop status ("Loop 2/5", its times, the chips
+  Loop On, Count-In, Train with the running speed, Click); the title on the second line. C (45 px): playing or
+  paused, position and duration, speed, then the loop status; the title on the second line. Chips are always there,
+  amber when on. Below 50 rem the loop's times and the duration are left out.
+  - All messages of the Player are here, in place of the title: loading, load and audio errors, `player.json` and
+    `tablature.json` notes, the export result, Browse / Add errors and, while their panel is hidden, what Sections,
+    Loops or Playback would say. One message in A takes up to two lines; otherwise one line, joined with " · ".
+    The tooltip has the whole text.
+- (gui-tablatures) **Player keys** (the same list opens with `?`). They work with panels shown or hidden.
+
+  | Key | Does |
+  |---|---|
+  | Space | play / pause |
+  | S | stop: pause and go to the start |
+  | `,` / `.` | Rew / FF 5 s |
+  | `[` / `]` | slower / faster |
+  | Backspace | speed back to 100 % |
+  | P | play / stop the current loop |
+  | L, Shift+L | Loop On |
+  | C | Count-In of the loop |
+  | T | Train on / off, with the loop's settings (else 70 to 100 %, step 5, 2 repeats) |
+  | Left / Right | previous / next loop |
+  | N | new loop |
+  | B / E | mark the loop's start / end |
+  | Home / End | start / end of the section |
+  | M | metronome of the section |
+  | `+` (or `=`) / `-` | zoom the tab (only while a tab is shown) |
+  | Page Up / Page Down | move through the tab (only while a tab is shown) |
+  | H | hide all / show all |
+  | `?` | the list of keys |
+
+  Matched by the character, not the key's position: AltGr works for `[` and `]`, and Shift is ignored for
+  punctuation. Letters work with Caps Lock. Only zoom and paging repeat while held. Nothing acts with Ctrl, Alt or
+  Meta. A key does nothing where its button is disabled.
+  - **Who keeps which key.** A focused control keeps only the keys it uses; the rest go to the Player.
+
+    | Focus on | Keeps |
+    |---|---|
+    | text field, dialog, popover, open list | everything |
+    | button, link, checkbox, switch | Space, Enter |
+    | radio button | Space, Enter, arrows |
+    | closed dropdown | Space, Enter, arrows, Home, End |
+    | slider | arrows, Home, End, Page Up / Down |
+    | waveform | arrows, Enter, Delete, `a` |
+    | track tree | arrows, Home, End, Enter, Page Up / Down |
+
+  - A mouse click on a button gives the focus away (not one that opens a popover or list), and so does closing a
+    dropdown, so that Space plays again. A button reached with Tab keeps Space.
