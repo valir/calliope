@@ -3,3 +3,4 @@ architect | plan, approved by the owner 2026-12-30 | architect | done
 task 1 | alphaTab, its font and licences, the fixtures | implementer (sonnet) | done (36px, not 34px: alphaTab 1.10 lays out for it)
 task 2 | the setting player_hidden | local (qwen4) | done, right first time
 task 3 | tabFormat | local (qwen4) | done, right first time; orchestrator: decode 16 bytes only, comment
+task 4 | tab-paging | local (qwen4) | done, right first time, equal to the reference on 600,000 random cases; orchestrator: comments
