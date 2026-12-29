@@ -3249,3 +3249,70 @@ fn player_tablature() {
     .unwrap();
     finish(&app);
 }
+
+/// Every format the spec promises, opened in the real webview under its content security policy:
+/// Guitar Pro 3, 4, 5.10 and 6, and MusicXML plain, UTF-16 and compressed. One has a long name
+/// with diacritics, and a refused Add shows its message above the tab. The fixtures are our own
+/// (make-fixtures.mjs). Screenshots: `target/gui-shots/tab-format-*.png`.
+#[test]
+#[ignore]
+fn player_tablature_formats() {
+    if !ready() {
+        return;
+    }
+    let dirs = player_dirs("player_tablature_formats");
+    let media = dirs.base().join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let long =
+        "Ștefan's strofă & refren - the second version of the whole song, as played live (final).mxl";
+    let files = [
+        ("formats.gp3", "formats.gp3"),
+        ("formats.gp4", "formats.gp4"),
+        ("formats-510.gp5", "formats-510.gp5"),
+        ("formats.gpx", "formats.gpx"),
+        ("formats.musicxml", "formats.musicxml"),
+        ("formats.xml", "formats.xml"),
+        ("formats.mxl", long),
+    ];
+    let mut script = String::new();
+    for (from, to) in files {
+        std::fs::copy(
+            root().join("tests/fixtures/tablature").join(from),
+            media.join(to),
+        )
+        .unwrap();
+        script += &format!("add-tablature {}\n", media.join(to).display());
+    }
+    script += &format!("add-tablature {}\n", media.join("formats.gp3").display());
+    let answers = dirs.base().join("answers");
+    std::fs::write(&answers, script).unwrap();
+    let answers = answers.display().to_string();
+    let env = [("CALLIOPE_E2E_DIALOG_ANSWERS", answers.as_str())];
+    set_theme(&dirs, "dark");
+    let (mut app, wid) = start_player_with(&dirs, &env);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "practice song", PL_PRACTICE);
+
+    for (i, (_, name)) in files.iter().enumerate() {
+        app.skip_seen();
+        press(&app, &wid, if i == 0 { "browse" } else { "tab_add" });
+        let open = app.wait_contains(&format!("tab open name={name} bars="));
+        assert!(open.contains(" bars=5 lanes=2 lane=0 "), "{open}");
+        let v = tab_view(&mut app, |_| true);
+        assert_eq!(field(&v, "bars"), "1-5", "{name}: {v}");
+        tab_shot(&app, &wid, &format!("tab-format-{i}"));
+    }
+    // The same name again: refused, and said in the header without moving the tab.
+    let before = tab_layout(&app);
+    app.skip_seen();
+    press(&app, &wid, "tab_add");
+    app.wait_contains("error add_tablature: \"formats.gp3\" is already in this track");
+    tab_shot(&app, &wid, "tab-format-refused");
+    let after = tab_layout(&app);
+    assert_eq!(
+        (field(&before, "box_h"), field(&before, "tab_select")),
+        (field(&after, "box_h"), field(&after, "tab_select")),
+        "the tab moved"
+    );
+    finish(&app);
+}

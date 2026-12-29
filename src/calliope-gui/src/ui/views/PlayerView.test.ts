@@ -479,6 +479,37 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     await passes(row, ' ', 'player_play');
   });
 
+  it('every text field of the Player keeps every key, also with the training popover open', async () => {
+    await show();
+    const fields = () => [...document.querySelectorAll<HTMLElement>('input:not([type="checkbox"], [type="radio"], [type="range"]), textarea')];
+    const typeInAll = async (): Promise<number> => {
+      const found = fields();
+      for (const field of found) {
+        for (const k of PLAYER_KEYS) {
+          // Home, End and the Enter-like keys belong to the field too.
+          expect(await press(k.key, field), `${k.key} in ${field.getAttribute('aria-label') ?? field.outerHTML.slice(0, 80)}`).toBe(true);
+        }
+      }
+      return found.length;
+    };
+    const untouched = () => {
+      expect(names()).toEqual([]);
+      expect([tab.zoom, tabRows().top, ui.playerHidden]).toEqual([100, 0, 'none']);
+      expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).toBeNull();
+    };
+    const panels = await typeInAll();
+    // The search box, the section's name and tempo, the loop's name and times.
+    expect(panels).toBeGreaterThanOrEqual(3);
+    untouched();
+    await fireEvent.click(screen.getByRole('button', { name: 'Speed training settings' }), { detail: 1 });
+    await screen.findByRole('dialog', { name: 'Speed training' });
+    expect(await typeInAll()).toBeGreaterThan(panels);
+    untouched();
+    // Nothing acts from the page either while it is open.
+    for (const k of PLAYER_KEYS) await press(k.key);
+    untouched();
+  });
+
   it('no key acts under the dialog; ? and Escape close it', async () => {
     await show();
     for (const close of ['?', 'Escape']) {

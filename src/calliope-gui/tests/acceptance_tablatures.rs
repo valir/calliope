@@ -289,3 +289,62 @@ fn add_into_a_read_only_folder_leaves_no_copy() {
         assert_eq!(e.names(), before);
     }
 }
+
+#[test]
+fn add_keeps_names_with_diacritics_and_quotes_and_refuses_markup() {
+    let good = "Ștefan's solo & refren (v2) 100%.gp5";
+    let bad = "<b>.gp5";
+    let e = Env::new(&[], &[good, bad]);
+    e.source(good, b"GOOD");
+    e.source(bad, b"BAD");
+    let added = do_add_tablature(&e.st, ID, None).unwrap().unwrap();
+    assert_eq!(added.name, good);
+    assert_eq!(do_read_tablature(&e.st, ID, good).unwrap(), b"GOOD");
+    assert_eq!(e.set(active(good)).unwrap().active.as_deref(), Some(good));
+
+    let before = e.names();
+    let err = do_add_tablature(&e.st, ID, None).unwrap_err();
+    assert!(err.contains("contains the character"), "{err}");
+    assert_eq!(e.names(), before);
+}
+
+/// A name near the file system's limit is either added whole or refused without a trace.
+#[test]
+fn add_of_a_very_long_name_leaves_nothing_half_done() {
+    let name = format!("{}.gp5", "n".repeat(251));
+    let e = Env::new(&[], &[name.as_str()]);
+    e.source(&name, b"LONG");
+    let before = e.names();
+    let track = fs::read(e.dir().join("track.json")).unwrap();
+    match do_add_tablature(&e.st, ID, None) {
+        Ok(added) => assert_eq!(added.unwrap().name, name),
+        Err(err) => {
+            println!("long name refused: {err}");
+            assert_eq!(e.names(), before);
+            assert_eq!(fs::read(e.dir().join("track.json")).unwrap(), track);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_track_folder_is_read_and_its_choices_are_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new(&["a.gp5"], &[]);
+    fs::set_permissions(e.dir(), fs::Permissions::from_mode(0o555)).unwrap();
+    let as_root = fs::File::create(e.dir().join("probe")).is_ok();
+    let got = (
+        do_read_tablature(&e.st, ID, "a.gp5"),
+        do_get_tablature_view(&e.st, ID),
+        e.set(zoom(80)),
+    );
+    fs::set_permissions(e.dir(), fs::Permissions::from_mode(0o755)).unwrap();
+    if as_root {
+        return;
+    }
+    assert_eq!(got.0.unwrap(), b"content of a.gp5");
+    assert_eq!(got.1.unwrap().zoom, 100);
+    let err = got.2.unwrap_err();
+    assert!(err.contains("cannot write tablature.json"), "{err}");
+    assert!(!e.dir().join("tablature.json").exists());
+}
