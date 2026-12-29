@@ -46,7 +46,7 @@ alphaTab 1.10.0 in WebKitGTK 2.54.4, a page built with our Vite, served with exa
   `on`, no `href`; anything else is removed. `script-src 'self'` stays the second barrier.
 - **Font:** `@font-face` "Bravura" in `ui/app.css`, `url("@coderline/alphatab/font/Bravura.woff2")`: Vite copies the file (313 kB) into
   `dist/assets`. The few rules alphaTab would inject are in `app.css` under `.tab-row`: `svg text {dominant-baseline: alphabetic; white-space:
-  pre}` and `.at {font-family: Bravura; font-size: 34px}`. `document.fonts.load('34px Bravura')` is awaited before the first row. `alphatab/soundfont`
+  pre}` and `.at {font-family: Bravura; font-size: 36px}`. `document.fonts.load('36px Bravura')` is awaited before the first row. `alphatab/soundfont`
   is never imported.
 - **No worker.** Under 0.1 s for the largest file does not justify one. The audio is rendered in Rust on its own thread, so even a slow
   parse cannot disturb it (requirement 10); the keys would wait.

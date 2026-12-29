@@ -387,6 +387,32 @@ fn dist_ships_the_inter_font_licence() {
     assert!(shipped.contains("SIL OPEN FONT LICENSE Version 1.1"));
 }
 
+/// The tablature's music font is bundled with its licence; alphaTab's sound fonts are not.
+#[test]
+fn dist_ships_the_bravura_font_and_licence_and_no_sound_font() {
+    let dist = root().join("dist");
+    assert!(
+        files_under(&dist.join("assets"), "woff2").iter().any(|p| p
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Bravura")),
+        "no Bravura font under dist/assets; run `npm run build` first"
+    );
+    let src = fs::read_to_string(
+        root().join("node_modules/@coderline/alphatab/dist/font/Bravura-OFL.txt"),
+    )
+    .unwrap();
+    let shipped = fs::read_to_string(dist.join("licenses/Bravura-OFL-1.1.txt"))
+        .expect("dist/licenses/Bravura-OFL-1.1.txt missing; run `npm run build` first");
+    assert_eq!(shipped, src);
+    assert!(shipped.contains("SIL OPEN FONT LICENSE Version 1.1"));
+    for ext in ["sf2", "sf3"] {
+        let found = files_under(&dist, ext);
+        assert!(found.is_empty(), "sound font in dist: {found:?}");
+    }
+}
+
 /// Every third-party crate linked into calliope-gui (normal dependencies, host platform) and the
 /// main bundled npm packages must be listed in the notices file the build embeds, with licence texts.
 #[test]

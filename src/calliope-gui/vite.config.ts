@@ -9,18 +9,22 @@ const stylesheet = fileURLToPath(new URL('./src/ui/app.css', import.meta.url));
 const lib = fileURLToPath(new URL('./src/ui/lib', import.meta.url));
 const cacheDir = fileURLToPath(new URL('./node_modules/.vite', import.meta.url));
 
-// The OFL-1.1 requires the licence text to travel with the bundled Inter font.
-const interLicence = fileURLToPath(
-  new URL('./node_modules/@fontsource-variable/inter/LICENSE', import.meta.url),
-);
+// The OFL-1.1 requires the licence texts to travel with the bundled fonts: Inter, and
+// Bravura (the music font of the tablature, from the alphaTab package).
+const fontLicences = {
+  'Inter-OFL-1.1.txt': './node_modules/@fontsource-variable/inter/LICENSE',
+  'Bravura-OFL-1.1.txt': './node_modules/@coderline/alphatab/dist/font/Bravura-OFL.txt',
+};
 const fontLicence = {
   name: 'calliope-font-licence',
   generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: string }): void }) {
-    this.emitFile({
-      type: 'asset',
-      fileName: 'licenses/Inter-OFL-1.1.txt',
-      source: readFileSync(interLicence, 'utf8'),
-    });
+    for (const [name, from] of Object.entries(fontLicences)) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `licenses/${name}`,
+        source: readFileSync(fileURLToPath(new URL(from, import.meta.url)), 'utf8'),
+      });
+    }
   },
 };
 
@@ -43,6 +47,8 @@ export default defineConfig({
     emptyOutDir: true,
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
+    // alphaTab is one chunk of 1.63 MB, loaded from the binary when the first tab is shown.
+    chunkSizeWarningLimit: 1800,
   },
   test: {
     environment: 'jsdom',

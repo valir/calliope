@@ -137,3 +137,20 @@
 		outline-offset: 2px;
 	}
 }
+
+/* The music font of the tab rows and the few rules alphaTab would inject as a
+   <style> element, which the CSP blocks. 36px is alphaTab's musicFontSize; glyph
+   scaling in its SVG is relative to it. */
+@font-face {
+	font-family: 'Bravura';
+	font-display: block;
+	src: url('@coderline/alphatab/font/Bravura.woff2') format('woff2');
+}
+.tab-row svg text {
+	dominant-baseline: alphabetic;
+	white-space: pre;
+}
+.tab-row .at {
+	font-family: 'Bravura';
+	font-size: 36px;
+}
