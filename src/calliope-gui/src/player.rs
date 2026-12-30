@@ -11,7 +11,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::audio_out::{self, OutputBackend, OutputHandle};
 use crate::loop_cut::{self, LoopTake, EXPORT_RATE};
@@ -1274,6 +1274,13 @@ pub struct SnapTempo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlayerBookmark {
+    pub n: u8,
+    /// None: after the end of the loaded recording.
+    pub ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlayerSnapshot {
     pub id: String,
     pub title: String,
@@ -1289,6 +1296,8 @@ pub struct PlayerSnapshot {
     pub loops: Vec<PlayerLoop>,
     pub current_loop: Option<usize>,
     pub loop_message: Option<String>,
+    /// By digit.
+    pub bookmarks: Vec<PlayerBookmark>,
     pub transport: PlayerTransport,
     pub note: Option<String>,
     /// `player.json` was written by a newer Calliope: nothing can be changed.
@@ -1671,6 +1680,11 @@ impl Session {
             .map_or(position, |f| f.min(self.pcm.frames))
     }
 
+    /// The length of the recording, not rounded.
+    fn end_ms(&self) -> f64 {
+        self.ms_f_of(self.pcm.frames)
+    }
+
     fn frame_of_ms_f(&self, ms: f64) -> u64 {
         loop_cut::frame_of_ms(ms, self.pcm.rate, self.pcm.frames)
     }
@@ -1895,6 +1909,14 @@ impl Session {
             loops,
             current_loop,
             loop_message: self.loop_message.clone(),
+            bookmarks: st
+                .bookmarks
+                .iter()
+                .map(|b| PlayerBookmark {
+                    n: b.n,
+                    ms: st.bookmark_place(b.ms, self.end_ms()),
+                })
+                .collect(),
             transport: self.transport_state(),
             note: self.note.clone(),
             read_only: st.read_only,
@@ -2021,6 +2043,20 @@ pub enum LoopAction {
     Training(Training),
     Play,
     Stop,
+}
+
+/// Setting, moving or deleting a bookmark.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum BookmarkEdit {
+    /// `ms` None: at what is heard now.
+    Set {
+        n: u8,
+        ms: Option<f64>,
+    },
+    Delete {
+        n: u8,
+    },
 }
 
 /// One edit of the tempo sections (the Player's Sections group and waveform).
@@ -2992,6 +3028,40 @@ impl PlayerManager {
         s.sync_loop();
         s.mark_dirty(now);
         publish(&sink, s, now);
+        Ok(s.snapshot())
+    }
+
+    // ------------------------------------------------------------ bookmarks
+
+    /// The engine never learns of bookmarks: nothing is sent to it or published.
+    pub fn bookmark(
+        &mut self,
+        id: &str,
+        edit: BookmarkEdit,
+        now: Instant,
+    ) -> Result<PlayerSnapshot, String> {
+        let s = self.session(id)?;
+        let changed = match edit {
+            BookmarkEdit::Set { n, ms } => {
+                let from = ms.unwrap_or_else(|| s.ms_f_of(s.heard_frame(s.pos())));
+                let changed = s.state.set_bookmark(n, from, s.end_ms())?;
+                if let Some(b) = s.state.bookmarks.iter().find(|b| b.n == n) {
+                    eprintln!(
+                        "calliope: player bookmark set id={id} n={n} ms={:.3} from={from:.3} changed={changed}",
+                        b.ms
+                    );
+                }
+                changed
+            }
+            BookmarkEdit::Delete { n } => {
+                let changed = s.state.delete_bookmark(n);
+                eprintln!("calliope: player bookmark delete id={id} n={n} changed={changed}");
+                changed
+            }
+        };
+        if changed {
+            s.mark_dirty(now);
+        }
         Ok(s.snapshot())
     }
 

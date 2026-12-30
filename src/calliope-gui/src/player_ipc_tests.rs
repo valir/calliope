@@ -829,3 +829,33 @@ fn detect_bpm_cancel_and_shutdown_stop_the_run_and_delete_the_server_job() {
         "a cancelled run reports nothing"
     );
 }
+
+#[test]
+fn bookmark_json_matches_the_typescript_types() {
+    let act = |j: &str| serde_json::from_str::<BookmarkEdit>(j);
+    let set = |ms| BookmarkEdit::Set { n: 3, ms };
+    assert_eq!(act(r#"{"kind":"set","n":3,"ms":null}"#).unwrap(), set(None));
+    assert_eq!(
+        act(r#"{"kind":"set","n":3,"ms":1500.5}"#).unwrap(),
+        set(Some(1500.5))
+    );
+    assert_eq!(
+        act(r#"{"kind":"delete","n":0}"#).unwrap(),
+        BookmarkEdit::Delete { n: 0 }
+    );
+    assert!(act(r#"{"kind":"jump","n":3}"#).is_err());
+
+    let e = env();
+    open(&e, PRACTICE).unwrap();
+    let run = |j: &str| {
+        e.host
+            .with(|m| m.bookmark(PRACTICE, act(j).unwrap(), Instant::now()))
+    };
+    let err = run(r#"{"kind":"set","n":10,"ms":1}"#).unwrap_err();
+    assert_eq!(err, "There are ten bookmarks, 0 to 9");
+    let snap = run(r#"{"kind":"set","n":3,"ms":1500.5}"#).unwrap();
+    assert_eq!(
+        serde_json::to_value(&snap).unwrap()["bookmarks"],
+        serde_json::json!([{"n": 3, "ms": 1500.5}])
+    );
+}

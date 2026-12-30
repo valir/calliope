@@ -83,6 +83,7 @@ const COMMANDS: &[&str] = &[
     "player_detect_bpm",
     "player_cancel_detect",
     "player_loop",
+    "player_bookmark",
     "export_info",
     "prepare_export",
     "choose_rc5_folder",

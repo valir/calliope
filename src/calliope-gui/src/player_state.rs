@@ -622,7 +622,6 @@ impl PlayerState {
 
 // ---- bookmarks ----
 
-#[allow(dead_code)] // the session calls these from the next task on
 impl PlayerState {
     /// Where the bookmark stored at `ms` is shown and jumped to in a recording of `end_ms`: the
     /// nearest beat, or `ms` without a tempo. None after the end.

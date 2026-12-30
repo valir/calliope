@@ -187,6 +187,7 @@ pub fn run() {
             player_ipc::player_detect_bpm,
             player_ipc::player_cancel_detect,
             player_ipc::player_loop,
+            player_ipc::player_bookmark,
             export_ipc::export_info,
             export_ipc::prepare_export,
             export_ipc::choose_rc5_folder,

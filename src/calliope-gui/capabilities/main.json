@@ -61,6 +61,7 @@
     "allow-player-detect-bpm",
     "allow-player-cancel-detect",
     "allow-player-loop",
+    "allow-player-bookmark",
     "allow-export-info",
     "allow-prepare-export",
     "allow-choose-rc5-folder",

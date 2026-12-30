@@ -3920,3 +3920,163 @@ fn a_nudge_of_10_ms_is_10_ms_at_44100_hz() {
         at = got;
     }
 }
+
+// ----------------------------------------------------------------- bookmarks
+
+fn set(m: &mut PlayerManager, id: &str, n: u8, ms: Option<f64>, now: Instant) -> PlayerSnapshot {
+    m.bookmark(id, BookmarkEdit::Set { n, ms }, now).unwrap()
+}
+
+fn delete(m: &mut PlayerManager, id: &str, n: u8, now: Instant) -> PlayerSnapshot {
+    m.bookmark(id, BookmarkEdit::Delete { n }, now).unwrap()
+}
+
+fn places(s: &PlayerSnapshot) -> Vec<(u8, Option<f64>)> {
+    s.bookmarks.iter().map(|b| (b.n, b.ms)).collect()
+}
+
+#[test]
+fn a_bookmark_is_set_at_what_is_heard() {
+    for (pct, behind) in [(50, 40.0), (100, 80.0)] {
+        // no tempo: the place is the time itself
+        let (_t, spec, mut m, b, _e) = opened(PRACTICE);
+        freeze_clock(CLOCK);
+        b.set_ahead(Some(ms(80)));
+        let t0 = Instant::now();
+        m.speed(&spec.id, SpeedAction::Set(pct), t0).unwrap();
+        m.play(&spec.id, t0).unwrap();
+        for _ in 0..50 {
+            b.pull(441);
+        }
+        let (pos, heard) = position_and_heard(&m, &spec.id);
+        assert!((pos - heard - behind).abs() < 0.1, "{pos} {heard}");
+        let s = set(&mut m, &spec.id, 1, None, t0);
+        assert_eq!(places(&s), [(1, Some(heard))]);
+
+        m.jump_to(&spec.id, 8000.0, false, t0).unwrap();
+        let s = set(&mut m, &spec.id, 2, None, t0);
+        assert_eq!(places(&s)[1], (2, Some(8000.0)));
+
+        b.pull(RATE);
+        m.pause(&spec.id, t0).unwrap();
+        let (pos, _) = position_and_heard(&m, &spec.id);
+        let s = set(&mut m, &spec.id, 3, None, t0);
+        assert!(pos > 8000.0);
+        assert_eq!(places(&s)[2], (3, Some(pos)));
+    }
+}
+
+#[test]
+fn bookmarks_leave_the_sound_and_the_transport_alone() {
+    // The stretcher is seeded at random, so samples can only be compared at 100 %; at 50 %
+    // the position after every pull is.
+    for pct in [100, 50] {
+        let run = |edit: bool| {
+            let (t, spec, mut m, b, _e, _pcm) = with_tempo();
+            let t0 = Instant::now();
+            m.speed(&spec.id, SpeedAction::Set(pct), t0).unwrap();
+            m.loop_action(&spec.id, LoopAction::Play, t0).unwrap();
+            let (mut out, mut positions) = (Vec::new(), Vec::new());
+            for i in 0..600 {
+                out.extend(b.pull(441));
+                positions.push(m.session.as_ref().unwrap().pos());
+                if edit && i % 20 == 10 {
+                    let before = transport(&m, &spec.id);
+                    set(&mut m, &spec.id, 1, None, t0);
+                    set(&mut m, &spec.id, 1, Some(f64::from(i) * 7.0), t0);
+                    delete(&mut m, &spec.id, 1, t0);
+                    assert_eq!(transport(&m, &spec.id), before);
+                }
+            }
+            assert!(wraps(&m) > 0);
+            drop(t);
+            (if pct == 100 { out } else { Vec::new() }, positions)
+        };
+        assert!(run(true) == run(false), "{pct} %");
+    }
+}
+
+#[test]
+fn bookmarks_are_saved_after_the_debounce_and_kept() {
+    use crate::tempo_store::{FileTempoStore, TempoStore};
+    let (_t, spec, mut m, _b, _e) = opened(PRACTICE);
+    let t0 = Instant::now();
+    set(&mut m, &spec.id, 3, Some(1500.0), t0);
+    m.tick(t0 + ms(499));
+    assert!(disk(&spec).is_none());
+    m.tick(t0 + ms(500));
+    let saved = serde_json::json!([{"n": 3, "ms": 1500.0}]);
+    assert_eq!(disk(&spec).unwrap()["bookmarks"], saved);
+
+    // nothing changes, nothing is written
+    std::fs::remove_file(spec.dir.join("player.json")).unwrap();
+    set(&mut m, &spec.id, 3, Some(1500.0), t0);
+    delete(&mut m, &spec.id, 4, t0);
+    m.tick(t0 + ms(2000));
+    m.close();
+    assert!(disk(&spec).is_none());
+
+    m.open(&spec).unwrap();
+    set(&mut m, &spec.id, 3, Some(1500.0), t0);
+    m.close();
+    assert_eq!(disk(&spec).unwrap()["bookmarks"], saved);
+
+    m.open(&spec).unwrap();
+    let want = places(&set(&mut m, &spec.id, 0, Some(9000.0), t0));
+    assert!(m.release(&spec.id).unwrap());
+    FileTempoStore
+        .replace(&spec.id, &spec.dir, &|_| Ok(new_map()))
+        .unwrap();
+    assert_eq!(
+        disk(&spec).unwrap()["bookmarks"].as_array().unwrap().len(),
+        2
+    );
+    let (mut m2, _b2, _e2) = manager();
+    let s = m2.open(&spec).unwrap();
+    // 100 BPM now: each takes the nearest beat of 600 ms
+    assert_eq!(want, [(0, Some(9000.0)), (3, Some(1500.0))]);
+    assert_eq!(places(&s), [(0, Some(9000.0)), (3, Some(1200.0))]);
+    m2.close();
+    assert_eq!(places(&m2.open(&spec).unwrap()), places(&s));
+}
+
+#[test]
+fn a_read_only_session_writes_no_bookmarks() {
+    let (_t, spec) = spec_of(PRACTICE);
+    let newer = br#"{"schema_version": 9}"#;
+    std::fs::write(spec.dir.join("player.json"), newer).unwrap();
+    let (mut m, _b, _e) = manager();
+    m.open(&spec).unwrap();
+    let t0 = Instant::now();
+    set(&mut m, &spec.id, 1, Some(1000.0), t0);
+    m.tick(t0 + ms(600));
+    m.close();
+    assert_eq!(std::fs::read(spec.dir.join("player.json")).unwrap(), newer);
+}
+
+#[test]
+fn a_bookmark_after_a_shorter_source_has_no_place_until_a_longer_one() {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+    let (_t, spec) = spec_of(PRACTICE);
+    let samples = vec![0i32; RATE * 2];
+    let config = flacenc::config::Encoder::default().into_verified().unwrap();
+    let source = flacenc::source::MemSource::from_samples(&samples, 1, 16, RATE);
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, 4096).unwrap();
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).unwrap();
+    let guitar = spec
+        .sources
+        .iter()
+        .find(|s| s.key == "stem:guitar")
+        .unwrap();
+    std::fs::write(spec.dir.join(&guitar.file), sink.as_slice()).unwrap();
+    let (mut m, _b, _e) = manager();
+    m.open(&spec).unwrap();
+    let t0 = Instant::now();
+    set(&mut m, &spec.id, 5, Some(5000.0), t0);
+    let s = m.select_source(&spec.id, "stem:guitar", t0).unwrap();
+    assert_eq!(places(&s), [(5, None)]);
+    let s = m.select_source(&spec.id, "backing:backing", t0).unwrap();
+    assert_eq!(places(&s), [(5, Some(5000.0))]);
+}

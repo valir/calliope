@@ -13,8 +13,8 @@ use crate::audio_out::OutputBackend;
 use crate::first_beat;
 use crate::ipc::{EditorState, RepoState};
 use crate::player::{
-    self, EventSink, FirstBeatVia, LoopAction, OpenSpec, OutputRequest, PlayerEvent, PlayerManager,
-    PlayerSnapshot, PlayerTransport, SectionEdit, SpeedAction,
+    self, BookmarkEdit, EventSink, FirstBeatVia, LoopAction, OpenSpec, OutputRequest, PlayerEvent,
+    PlayerManager, PlayerSnapshot, PlayerTransport, SectionEdit, SpeedAction,
 };
 use crate::player_source;
 use crate::player_state::Mark;
@@ -808,6 +808,19 @@ pub(crate) async fn player_loop(
             &id,
             action,
         )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn player_bookmark(
+    app: tauri::AppHandle,
+    id: String,
+    action: BookmarkEdit,
+) -> Result<PlayerSnapshot, String> {
+    blocking(move || {
+        app.state::<Arc<PlayerHost>>()
+            .with(|m| m.bookmark(&id, action, Instant::now()))
     })
     .await
 }
