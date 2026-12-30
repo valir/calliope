@@ -540,7 +540,8 @@
   "Nothing in this tab can be compared with the recording.", "The track was changed meanwhile. Sync again.", "The
   recording is longer than 20 minutes." and "Bar 17 cannot start here: bar 12 is set to 0:42.3."; a stored sync
   that is not used says "The recording has changed. Sync again." or "This sync was made by a newer version." A sync
-  after a change of the recording keeps the points set by hand when the files are still FLAC of the same length;
+  after a change of the recording keeps the points set by hand when the files are still FLAC of the same length and the sync does not go from the
+  full audio to stems or back;
   else, or for a point that no longer fits, the result line adds "2 points set by hand were not kept: the recording
   has changed." ("1 point set by hand was not kept: ...").
 - (gui-tablature-sync) **Panel** (26 rem popover under "Sync"): the result lines; "Set by hand:" with one line per

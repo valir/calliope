@@ -298,7 +298,7 @@ In `tablature.json`, in the tab's entry (its schema stays 1: older versions keep
 
 - Bars in played order, whole ms. `unheard` = lane, tick. About 5 to 15 kB.
 - **Bound to content:** when the tab's bytes differ, the sync does not count and goes at the next write. That covers Update in the Library under the same name; the same bytes keep it. Renamed or removed files lose their entry (`retain_listed`).
-- **Bound to the audio:** `id` is the MD5 in the FLAC header; without one, or for other formats, size and FNV-1a of the file. Changed or missing file: the sync does not count, "The recording has changed. Sync again." Saving or normalizing a
+- **Bound to the audio:** `id` is the MD5 in the FLAC header; without one, or for other formats, size and FNV-1a of the file. Changed or missing file: the sync does not count, "The recording has changed. Sync again." The next sync takes over the points set by hand when all stored files are still FLAC with the same number of frames, and not from the full audio to stems or back; else it says how many were not kept. Saving or normalizing a
   *backing* changes nothing, since only stems (or `audio`) are used.
 - Lenient read: a sync that breaks a rule (order of times, lengths, numbers of bars against the events, unknown version) counts as none; the file's other content stays. A newer `version` is not overwritten: "This sync was made by a newer version."
 - Written by `write_atomic` under the repository lock, like the rest of the file. Lane and zoom changes must carry `sync` through unchanged.

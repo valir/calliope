@@ -92,7 +92,7 @@ The Editor view (Alt+3) mixes the stems of the track selected in the tree into a
 * One lane per stem: Play (solo that stem; pressing it again ends the solo), Unmute, a volume
   slider (-60 to +12 dB, tick at 0 dB; the dB value resets it to 0 dB).
 * The pinned Mix lane has Play/Pause, Stop, the position slider, the time field (type a time, or
-  use the mouse wheel to nudge by 100 ms), the CLIP badge, Save and Normalize. Save renders the mix
+  use the mouse wheel to nudge by 100 ms, with Shift 10 ms), the CLIP badge, Save and Normalize. Save renders the mix
   of the unmuted stems to `backings/backing.flac` (the old file goes to the trash).
 * Loudness: Save writes the backing normalized to -14 LUFS (integrated loudness, ITU-R BS.1770 /
   EBU R128). When that gain would push the true peak above the -1 dBTP ceiling, the gain stops at
@@ -167,7 +167,7 @@ Ctrl+L folds it to a narrow rail).
   button reads "Cancel" while it runs and Cancel stops it; an edit of the section meanwhile drops the result). Less
   than 1 bar is refused. The status gives the old and the new BPM and the time range used; when the result is about
   twice or half the old BPM, it suggests /2 or x2.
-* Playback: Rew / FF jump 5 s, the time field takes a time (the mouse wheel nudges by 100 ms), the
+* Playback: Rew / FF jump 5 s, the time field takes a time (the mouse wheel nudges by 100 ms, with Shift 10 ms), the
   slider seeks.
 * Loops: "+" starts a loop at the position and ends it where the next tempo section starts (or at the end of
   the track), ">" and "<" set the start and end at the position, Prev/Next select, "-" removes. The loop Play

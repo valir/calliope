@@ -1185,6 +1185,17 @@ describe('the synced tab', () => {
     expect(of('player_jump')).toEqual([]);
   });
 
+  it('sets a point on the pass without a time with Shift + click where that one belongs', async () => {
+    await open(() => ({}));
+    const { first, second } = repeat();
+    for (const pass of [first, second]) {
+      await sync({ bars: viewOf().bars.map((ms, i) => (i === second ? null : ms)) });
+      await at(start(pass) + 30);
+      await onBar(first, { shiftKey: true });
+      expect(of('set_tab_point').at(-1)).toMatchObject({ bar: pass, ms: start(pass) + 30 });
+    }
+  });
+
   it('shows the red of a pass without a time beside the pass with one, and says so', async () => {
     await open();
     const { first, second } = repeat();
