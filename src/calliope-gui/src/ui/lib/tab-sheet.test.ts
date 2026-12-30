@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { layoutTab, openTab, TabError, type TabFile, type TabLayout } from './tab-sheet';
+import { layoutTab, openTab, redKeys, TabError, type TabFile, type TabLayout } from './tab-sheet';
 
 const fixture = (name: string): Uint8Array =>
   new Uint8Array(readFileSync(resolve(import.meta.dirname, '../../../tests/fixtures/tablature', name)));
@@ -179,5 +179,243 @@ describe('layoutTab', () => {
       expect(layout.rows.at(-1)!.lastBar).toBe(39);
       expect(layout.draw(0).querySelectorAll('text').length).toBeGreaterThan(0);
     }
+  });
+});
+
+type Note = TabFile['score']['tracks'][number]['staves'][number]['bars'][number]['voices'][number]['beats'][number]['notes'][number];
+
+/** A tab of one guitar written for the test, opened as a file is. */
+async function written(tex: string): Promise<TabFile> {
+  const core = await import('@coderline/alphatab/core');
+  const score = core.importer.ScoreLoader.loadAlphaTex(
+    `\\tempo 120 . \\track "Guitar" \\instrument 29 \\tuning (E4 B3 G3 D3 A2 E2) ${tex}`,
+  );
+  return openTab('test.gp', new core.exporter.Gp7Exporter().export(score, new core.Settings()));
+}
+
+/** The fret numbers in red, and in the colour of numbers, as texts with their places. */
+function numbers(svg: SVGSVGElement, fill: string): string[] {
+  return [...svg.querySelectorAll('text')]
+    .filter((t) => t.getAttribute('fill')?.toLowerCase() === fill)
+    .map((t) => {
+      const places = [t, t.parentElement, t.parentElement?.parentElement].map(
+        (e) => `${e?.getAttribute('x') ?? ''},${e?.getAttribute('y') ?? ''},${e?.getAttribute('transform') ?? ''}`,
+      );
+      return `${t.textContent} ${places.join(' ')}`;
+    });
+}
+
+const RED = '#ff5c5c';
+const WHITE = '#f5f5f5';
+const redTexts = (svg: SVGSVGElement): string[] => numbers(svg, RED).map((n) => n.split(' ')[0]);
+
+const beatsOf = (file: TabFile, lane: number, bar: number) =>
+  file.score.tracks[lane].staves[0].bars[bar].voices[0].beats;
+
+describe('events', () => {
+  it('come with the file, or say why not while the tab is still drawn', async () => {
+    expect(band.events!.bars).toHaveLength(40);
+    expect(band.eventsError).toBe('');
+    const long = await written(`${Array(40).fill('\\ro \\rc 200 1.1.1').join(' | ')}`);
+    expect(long.events).toBeNull();
+    expect(long.eventsError).toBe('The tab has more than 5000 played bars.');
+    expect(layoutTab(long, 0, 911, 100, true).rows.length).toBeGreaterThan(0);
+    expect(redKeys(long, 0, [[0, 0]], [0])).toEqual([]);
+  });
+});
+
+describe('paint', () => {
+  it.each([
+    [true, RED, WHITE],
+    [false, '#dc2626', '#171717'],
+  ])('makes the given beat red and nothing else, all of a chord (dark: %s)', async (dark, red, own) => {
+    const file = await written('(1.1 2.2 3.3).4 4.1 (5.1 6.2).4 7.1 | 8.1.1');
+    const layout = layoutTab(file, 0, 911, 100, dark);
+    const plain = layout.draw(0);
+    expect(numbers(plain, red)).toEqual([]);
+
+    const painted = layout.paint(0, new Set(['0:0']));
+    expect(numbers(painted, red).map((n) => n.split(' ')[0]).sort()).toEqual(['1', '2', '3']);
+    expect([...numbers(painted, red), ...numbers(painted, own)].sort()).toEqual(numbers(plain, own).sort());
+    // A tick inside a beat belongs to it.
+    expect(numbers(layout.paint(0, new Set(['0:2000'])), red).map((n) => n.split(' ')[0]).sort()).toEqual(['5', '6']);
+    // A whole bar.
+    expect(numbers(layout.paint(0, new Set(['1'])), red).map((n) => n.split(' ')[0])).toEqual(['8']);
+  });
+
+  it('keeps the picture, lays nothing out again and puts the own colours back', async () => {
+    const core = await import('@coderline/alphatab/core');
+    const renderScore = vi.spyOn(core.rendering.ScoreRenderer.prototype, 'renderScore');
+    const layout = layoutTab(band, 1, 911, 100, true);
+    const renderer = renderScore.mock.contexts[0] as InstanceType<typeof core.rendering.ScoreRenderer>;
+    let layouts = 0;
+    renderer.partialLayoutFinished.on(() => layouts++);
+
+    const note = beatsOf(band, 1, 0)[0].notes[0];
+    const style = new core.model.NoteStyle();
+    const blue = core.model.Color.fromJson('#0000ff')!;
+    style.colors.set(core.model.NoteSubElement.GuitarTabFretNumber, blue);
+    note.style = style;
+
+    const plain = layout.draw(0);
+    expect(numbers(plain, '#0000ff')).toHaveLength(1);
+    expect(layout.paint(0, new Set())).toBe(plain);
+    // Keys of other rows change nothing.
+    expect(layout.paint(0, new Set(['39']))).toBe(plain);
+
+    const painted = layout.paint(0, new Set(['0']));
+    expect(numbers(painted, RED).length).toBeGreaterThan(0);
+    expect(numbers(painted, '#0000ff')).toEqual([]);
+    expect(layout.paint(0, new Set(['39', '0']))).toBe(painted);
+    expect(painted.getAttribute('height')).toBe(plain.getAttribute('height'));
+    expect(note.style).toBe(style);
+    expect(style.colors.get(core.model.NoteSubElement.GuitarTabFretNumber)).toBe(blue);
+    expect(beatsOf(band, 1, 0)[1].notes[0].style).toBeUndefined();
+
+    // Drawn anew without red: as before.
+    const other = layout.paint(0, new Set(['1']));
+    expect(other).not.toBe(painted);
+    expect(numbers(other, '#0000ff')).toHaveLength(1);
+    expect(layout.paint(0, new Set())).toBe(plain);
+    const texts = (svg: SVGSVGElement) => [...svg.querySelectorAll('text')].map((t) => t.outerHTML);
+    expect(texts(layoutTab(band, 1, 911, 100, true).draw(0))).toEqual(texts(plain));
+
+    expect(layouts).toBe(0);
+    note.style = undefined as unknown as Note['style'];
+    renderScore.mockRestore();
+  });
+
+  it.each([
+    [911, true, '#808080'],
+    [376, true, '#808080'],
+    [911, false, '#8a8a8a'],
+  ])('leaves the logo unchanged (%i px, dark: %s)', (width, dark, lines) => {
+    const layout = layoutTab(band, 1, width, 100, dark);
+    const logo = logoPaths(layout.draw(0), lines);
+    expect(logo).toHaveLength(1);
+    const all = new Set(Array.from({ length: 40 }, (_, i) => `${i}`));
+    const painted = layout.paint(0, all);
+    expect(painted).not.toBe(layout.draw(0));
+    expect(logoPaths(painted, lines)).toEqual(logo);
+    expect(painted.getAttribute('height')).toBe(layout.draw(0).getAttribute('height'));
+  });
+
+  it('leaves dead notes white in a chord that is not heard, not in a red bar', async () => {
+    const file = await written('(3.1 x.2).1');
+    const layout = layoutTab(file, 0, 911, 100, true);
+    expect(redTexts(layout.paint(0, new Set(['0:0'])))).toEqual(['3']);
+    expect(redTexts(layout.paint(0, new Set(['0']))).sort()).toEqual(['3', 'x']);
+  });
+});
+
+describe('redKeys', () => {
+  let sync: TabFile;
+  beforeAll(async () => {
+    sync = await openTab('sync.gp', fixture('sync.gp'));
+  });
+  const keys = (sets: ReadonlySet<string>[]) => sets.flatMap((set, pass) => [...set].map((key) => [pass, key]));
+
+  it('keeps the passes of a repeat apart', () => {
+    const { bars, notes } = sync.events!;
+    // Drawn bar 6 is inside the repeat: played twice.
+    const passes = bars.flatMap((bar, pass) => (bar[2] === 6 ? [pass] : []));
+    expect(passes).toHaveLength(2);
+    const [start] = bars[passes[1]];
+    const note = notes.find(([tick, , , lane]) => lane === 1 && tick > start)!;
+    const inBar = note[0] - start;
+    const red = redKeys(sync, 1, [[1, note[0]], [0, note[0]]], []);
+    expect(red).toHaveLength(32);
+    expect(keys(red)).toEqual([[passes[1], `6:${inBar}`]]);
+    expect(keys(redKeys(sync, 1, [], [passes[0], 99]))).toEqual([[passes[0], '6']]);
+  });
+
+  it('finds a beat for every note of a lane', () => {
+    for (const { index } of sync.lanes) {
+      const notes = sync.events!.notes.filter((n) => n[3] === index);
+      for (const [tick] of notes) {
+        expect(keys(redKeys(sync, index, [[index, tick]], [])).length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('leaves a bar without notes of the lane out', async () => {
+    const file = await written('r.1 | 1.1.1');
+    expect(keys(redKeys(file, 0, [], [0, 1]))).toEqual([[1, '1']]);
+  });
+
+  /** The beat that each note of the events, on its own, makes red. */
+  const reached = (file: TabFile): string[][] =>
+    file.events!.notes.map(([tick]) => keys(redKeys(file, 0, [[0, tick]], [])).map(([, key]) => key as string));
+
+  it.each([
+    ['a strum', '(1.1 2.2 3.3 4.4 5.5 6.6).4{bd 240} 7.1.4 r.2', ['0:0', '0:960']],
+    ['grace notes', '2.1.4 3.1.16{gr bb} 5.1.4 6.1.16{gr ob} 7.1.2', null],
+    ['triplet feel', '\\tf triplet8th 1.1.8 2.1.8 3.1.8 4.1.8 5.1.2', ['0:0', '0:480', '0:960', '0:1440', '0:1920']],
+    ['a trill and tremolo picking', '1.1{tr 3 16}.2 2.1{tp 16}.2', ['0:0', '0:1920']],
+    ['ornaments', '1.1{turn}.2 2.1{umordent}.2', ['0:0', '0:1920']],
+  ])('reaches the right beat through %s', async (_, tex, expected) => {
+    const file = await written(tex);
+    const beats = beatsOf(file, 0, 0).filter((b) => b.notes.length > 0);
+    const own = expected ?? beats.map((b) => `0:${b.playbackStart}`);
+    const found = reached(file);
+    expect(found.every((k) => k.length === 1)).toBe(true);
+    expect([...new Set(found.flat())]).toEqual(own);
+    // The ticks do differ from the beats' own.
+    if (!expected) expect(beats).toHaveLength(5);
+    else expect(file.events!.notes.some(([tick]) => !own.includes(`0:${tick}`))).toBe(true);
+    // Each key colours its own beat and no other.
+    const layout = layoutTab(file, 0, 911, 100, true);
+    for (const [i, key] of own.entries()) {
+      const frets = beats[i].notes.map((n) => `${n.fret}`);
+      // A trill also writes its other fret, in brackets.
+      expect(redTexts(layout.paint(0, new Set([key]))).filter((t) => !t.startsWith('(')).sort()).toEqual(frets.sort());
+    }
+  });
+
+  it('gives a grace note ahead of a bar line to its own bar', async () => {
+    const file = await written('1.1.1 | 3.1.16{gr bb} 5.1.1');
+    const grace = file.events!.notes.find((n) => n[0] < 3840 && n[0] > 0)!;
+    const beat = beatsOf(file, 0, 1)[0];
+    expect(keys(redKeys(file, 0, [[0, grace[0]]], []))).toEqual([[1, `1:${beat.playbackStart}`]]);
+  });
+});
+
+describe('geometry', () => {
+  it.each([
+    [911, 100],
+    [376, 200],
+  ])('at %i px and %i %% places bars, times and strings', (width, zoom) => {
+    const layout = layoutTab(band, 1, width, zoom, true);
+    for (let bar = 0; bar < 40; bar++) {
+      const { row, x, width: w } = layout.barBox(bar)!;
+      expect(layout.barAt(row, x + 0.5)).toBe(bar);
+      expect(layout.barAt(row, x + w - 0.5)).toBe(bar);
+      const places = Array.from({ length: 33 }, (_, i) => layout.xAt(bar, i / 32)!);
+      places.forEach((place, i) => {
+        expect(place).toBeGreaterThanOrEqual(x);
+        expect(place).toBeLessThanOrEqual(x + w + 0.001);
+        if (i > 0) expect(place).toBeGreaterThan(places[i - 1]);
+      });
+      expect(places[32]).toBeCloseTo(x + w);
+    }
+    layout.rows.forEach((row, i) => {
+      const { y, height } = layout.staff(i)!;
+      expect(y).toBeGreaterThan(0);
+      expect(height).toBeGreaterThan(0);
+      expect(y + height).toBeLessThan(row.height);
+      expect(layout.barAt(i, -5)).toBeNull();
+      expect(layout.barAt(i, width + 5)).toBeNull();
+    });
+    expect(layout.xAt(40, 0)).toBeNull();
+    expect(layout.staff(layout.rows.length)).toBeNull();
+  });
+
+  it('puts a beat where its note is drawn, at its time', async () => {
+    const file = await written('1.1.2 2.1.4 3.1.4');
+    const layout = layoutTab(file, 0, 911, 100, true);
+    const [one, two, three] = [0, 0.5, 0.75].map((part) => layout.xAt(0, part)!);
+    expect(layout.xAt(0, 0.25)).toBeCloseTo((one + two) / 2);
+    expect(three).toBeGreaterThan(two);
+    expect(layout.xAt(0, -1)).toBe(one);
   });
 });

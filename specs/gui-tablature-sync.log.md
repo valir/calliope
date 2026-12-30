@@ -9,3 +9,4 @@ task 6 | red notes and points | implementer (sonnet) | done; on the trial's 8 so
 task 7 | storage of the sync | implementer (sonnet) | done
 task 9 | heard_ms | implementer (sonnet) | done; the sound card's own timestamps unproven here (no sound card)
 task 10 | which bar is played | local (qwen4) | done, right first time, 80 s, equal to the reference on 400,000 cases
+task 11 | geometry and red in tab-sheet | implementer (sonnet) | done
