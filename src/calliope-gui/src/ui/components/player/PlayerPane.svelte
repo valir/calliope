@@ -9,6 +9,7 @@
   import LoopsSection from './LoopsSection.svelte';
   import PlaybackSection from './PlaybackSection.svelte';
   import WaveformView from './WaveformView.svelte';
+  import BookmarkMarks from './BookmarkMarks.svelte';
   import SectionsSection from './SectionsSection.svelte';
   import PlayerHeader from './PlayerHeader.svelte';
   import { tab } from '$lib/tab-state.svelte';
@@ -97,7 +98,11 @@
       oncommitbpm={(b) => void commitSectionBpm(b)}
       oncancelbpm={cancelSectionBpm}
       oninvalidbpm={(m) => (pl.sectionError = m)}
-    />
+    >
+      {#snippet overlay(width)}
+        <BookmarkMarks bookmarks={pl.snap?.bookmarks ?? []} durationMs={pl.snap?.duration_ms ?? 0} {width} />
+      {/snippet}
+    </WaveformView>
   </div>
   <div class="@container flex shrink-0 flex-col gap-2" data-testid="player-controls" hidden={hidden === 'all'} data-hides="all">
     <!-- Below each other; side by side (equal heights) once both fit with their two rows unwrapped. -->

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { createRawSnippet, tick } from 'svelte';
 import WaveformView from './WaveformView.svelte';
 import { columns, fineMs, loopMarks, sectionMarks, xOf } from '$lib/waveform-geometry';
 import type { PlayerLoop, TempoSegment } from '$lib/ipc';
@@ -659,5 +659,17 @@ describe('WaveformView keyboard readout', () => {
     await fireEvent.focus(d);
     await fireEvent.keyDown(d, { key: 'ArrowRight', shiftKey: true });
     expect(readout()).toMatch(/^\+64\/64 beat \(\+0:00\.500\) · limit ±\d+ beats$/);
+  });
+});
+
+describe('WaveformView overlay', () => {
+  it('gets the width of the canvas; without it the markup is the canvas alone', async () => {
+    const plain = render(WaveformView, { props: base }).container.querySelector('canvas')!.parentElement!;
+    expect([...plain.children].map((e) => e.tagName)).toEqual(['CANVAS']);
+    cleanup();
+    const overlay = createRawSnippet((width: () => number) => ({ render: () => `<i data-testid="over">${width()}</i>` }));
+    render(WaveformView, { props: { ...base, overlay } });
+    await tick();
+    expect(screen.getByTestId('over').previousElementSibling).toBe(screen.getByTestId('wf'));
   });
 });

@@ -7,3 +7,4 @@ task 4 | bookmarkBar | local (qwen4) | done; equal to a reference on 200000 rand
 task 5 | bookmarkKey and the ? list | local (qwen4) | done; the orchestrator adapted the count of keys in PlayerView.test.ts
 task 6 | state, keys and messages in the frontend | implementer (sonnet) | done
 task 10 | docs/ui.md | local (qwen4) | done
+task 7 | triangles on the waveform | implementer (sonnet) | done; a leaning mark keeps straight sides below its number

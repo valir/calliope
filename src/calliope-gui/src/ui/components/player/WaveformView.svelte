@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import type { PlayerLoop, TempoSegment } from '$lib/ipc';
   import {
     columns, dragSteps, fineMs, firstBeatAt, firstBeatLimits, firstBeatSteps, KEY_READOUT_MS, labelFits, loopMarks, MAX_OFFSET_STEPS, moveLimit, moveRefMs,
@@ -38,12 +38,14 @@
     oncommitbpm?: (bpm: number) => void;
     oncancelbpm?: () => void;
     oninvalidbpm?: (message: string) => void;
+    /** Drawn over the canvas; the argument is the canvas's width in px. */
+    overlay?: Snippet<[number]>;
   }
   let {
     peaks, durationMs, positionMs, loops = [], currentLoop = null, segments = [], onmove, locked = false,
     testid, label = 'Waveform', class: cls = 'h-20',
     freeMove = false, selected = null, onselect, onlabel, onseek, onremove, onadd,
-    bpmEdit = null, oncommitbpm, oncancelbpm, oninvalidbpm,
+    bpmEdit = null, oncommitbpm, oncancelbpm, oninvalidbpm, overlay,
   }: Props = $props();
 
   const GRAB_PX = 8;
@@ -453,7 +455,7 @@
 
   // ---- BPM overlay ----
 
-  const overlay = $derived.by(() => {
+  const bpmBox = $derived.by(() => {
     if (!bpmEdit || width <= 0 || segments.length === 0) return null;
     let x: number;
     let initial: number;
@@ -513,11 +515,12 @@
     {onfocus}
     {onblur}
   ></canvas>
-  {#if overlay}
+  {@render overlay?.(width)}
+  {#if bpmBox}
     <SectionBpmInput
-      xPx={overlay.x}
-      initial={overlay.initial}
-      label={overlay.name}
+      xPx={bpmBox.x}
+      initial={bpmBox.initial}
+      label={bpmBox.name}
       oncommit={commitBpm}
       oncancel={cancelBpm}
       oninvalid={(m) => oninvalidbpm?.(m)}
