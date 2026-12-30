@@ -12,6 +12,7 @@ import { pl, resetPlayer } from '$lib/player-state.svelte';
 import { ui } from '$lib/app-state.svelte';
 import { PLAYER_KEYS } from '$lib/player-keys';
 import { resetTab, tab, tabRows } from '$lib/tab-state.svelte';
+import { resetTabSync, tabSync } from '$lib/tab-sync.svelte';
 import { FIXTURE_TRACKS, PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
 import type { Channel } from '@tauri-apps/api/core';
 import type { PlayerEvent, PlayerLoop, PlayerSnapshot, PlayerTransport } from '$lib/ipc';
@@ -284,6 +285,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
   const realContext = HTMLCanvasElement.prototype.getContext;
 
   let calls: [string, Record<string, unknown>][];
+  let synced: boolean;
   const names = () => calls.map((c) => c[0]).filter((c) => /^player_(play|pause|jump|skip|tempo|loop)$/.test(c));
   const actions = (cmd: string) => calls.filter((c) => c[0] === cmd).map((c) => c[1].action);
 
@@ -307,8 +309,10 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
 
   beforeEach(() => {
     calls = [];
+    synced = false;
     resetPlayer();
     resetTab();
+    resetTabSync();
     ui.playerHidden = 'none';
     mockIPC((cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -323,6 +327,11 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
       if (cmd.startsWith('player_')) return { ...idle };
       if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'band.gp', zoom: 100, lanes: {}, note: null };
       if (cmd === 'read_tablature') return bytes();
+      if (cmd === 'get_tab_sync' && synced) {
+        const starts = tab.file!.events!.bars.map((_, i) => 2000 * i);
+        const view = { bars: starts, end: 2000 * starts.length, holes: {}, points: {}, key: 0, tempo: 1, margin: 0.2, q: 0.3, weak: false, doubtful: {}, unheard: [] };
+        return { view, note: null, running: null };
+      }
       if (cmd === 'get_repository') return { root: '/r', is_default: false, status: 'ok' };
       if (cmd === 'list_tracks') return { root: '/r', tracks: [structuredClone(track)], problems: [] };
       return null;
@@ -401,6 +410,50 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     await press('?', document.body, { shiftKey: true });
     const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
     expect(dialog.querySelectorAll('kbd')).toHaveLength(PLAYER_KEYS.length);
+  });
+
+  const points = () => calls.filter((c) => c[0] === 'set_tab_point');
+
+  it('D, U and F do nothing without a synced tab', async () => {
+    await show();
+    for (const key of ['d', 'u', 'f']) expect(await press(key), key).toBe(true);
+    expect(points()).toEqual([]);
+  });
+
+  it('D sets the bar line at the cursor, F follows again, and Page Down stops following while it plays', async () => {
+    synced = true;
+    await show();
+    await waitFor(() => expect(tabSync.loaded?.view).toBeTruthy());
+    pl.transport = { ...idle, heard_ms: 4100.4, position_ms: 4100 };
+    for (const [key, init] of [['d', { repeat: true }], ['d', { ctrlKey: true }], ['d', { altKey: true }], ['d', { metaKey: true }]] as const) {
+      await press(key, document.body, init);
+    }
+    await press('d', screen.getByRole('textbox', { name: 'BPM' }));
+    expect(points()).toEqual([]);
+
+    pl.transport = { ...pl.transport, playing: true };
+    await flush();
+    const top = tabRows().top;
+    await press('PageDown');
+    expect(tabRows().top).toBeGreaterThan(top);
+    expect(tabSync.following).toBe(false);
+    // Buttons and the tree do not use the key.
+    expect(await press('f', screen.getByRole('button', { name: 'Prev' }))).toBe(false);
+    expect(tabSync.following).toBe(true);
+    await waitFor(() => expect(tabRows().top).toBe(top));
+
+    pl.transport = { ...pl.transport, playing: false };
+    await flush();
+    await press('PageDown');
+    expect(tabSync.following).toBe(true);
+
+    await press('d', screen.getByRole('tree'));
+    expect(points().map((c) => [c[1].bar, c[1].ms])).toEqual([[2, 4100]]);
+    const done = { bars: tabSync.loaded!.view!.bars, end: tabSync.loaded!.view!.end, holes: {}, points: { '2': 4100 }, key: 0, tempo: 1, margin: 0.2, q: 0.3, weak: false, doubtful: {}, unheard: [] };
+    (points()[0][1].progress as { onmessage: (e: unknown) => void }).onmessage({ phase: 'done', view: done });
+    await flush();
+    await press('u', screen.getByRole('button', { name: 'Prev' }));
+    expect(points().map((c) => [c[1].bar, c[1].ms])).toEqual([[2, 4100], [2, null]]);
   });
 
   it('auto-repeat acts only for Page Up / Down, + and -', async () => {

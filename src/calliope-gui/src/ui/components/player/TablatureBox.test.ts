@@ -1,19 +1,20 @@
 // The tablature box (gui-tablatures plan 2.4 to 2.7, 2.10), with the real alphaTab on our own fixtures.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import PlayerPane from './PlayerPane.svelte';
 import { ui } from '$lib/app-state.svelte';
-import { resetPlayer } from '$lib/player-state.svelte';
+import { pl, resetPlayer, syncSelection } from '$lib/player-state.svelte';
 import { resetExport } from '$lib/export-state.svelte';
 import { resetLoopExport } from '$lib/loop-export.svelte';
 import { lib, resetLibrary, selectTrack } from '$lib/library-state.svelte';
 import { chooseLane, failTab, pageTab, resetTab, tab, tabRows, zoomTab } from '$lib/tab-state.svelte';
 import { PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
-import type { SyncEvent, SyncState, SyncView, TabView, TrackRecord } from '$lib/ipc';
-import { resetTabSync, stopFollowing, syncRed, tabSync } from '$lib/tab-sync.svelte';
+import type { PlayerEvent, PlayerSnapshot, PlayerTransport, SyncEvent, SyncState, SyncView, TabView, TrackRecord } from '$lib/ipc';
+import { placeAt } from '$lib/tab-follow';
+import { follow, resetTabSync, stopFollowing, syncRed, tabSync } from '$lib/tab-sync.svelte';
 
 const fixture = (name: string): ArrayBuffer =>
   new Uint8Array(readFileSync(resolve(import.meta.dirname, '../../../../tests/fixtures/tablature', name))).buffer;
@@ -850,5 +851,357 @@ describe('sync', () => {
     tab.error = '';
     lib.library!.tracks = [{ ...t, audio: null, original: null, stems: [] }];
     await off('This track has no audio.');
+  });
+});
+
+describe('the synced tab', () => {
+  let now = 0;
+  let frames: Map<number, FrameRequestCallback>;
+  let channel: (e: PlayerEvent) => void;
+  let t: TrackRecord;
+
+  const idle: PlayerTransport = {
+    playing: false, counting_in: false, resume_pending: false, position_ms: 0, heard_ms: 0, loop_playing: false, bpm: 0,
+    played_bpm: 0, speed_pct: 100, tempo_index: null, training: null,
+  };
+  let transport: PlayerTransport;
+
+  beforeEach(() => {
+    now = 1000;
+    frames = new Map();
+    let n = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => (frames.set(++n, f), n));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => void frames.delete(id));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  /** The next frame, `ms` later. */
+  const frame = async (ms = 16) => {
+    now += ms;
+    const due = [...frames.values()];
+    frames.clear();
+    for (const f of due) f(now);
+    await sleep(0);
+  };
+  /** A transport event of the Player, `ms` after the last thing. */
+  const at = async (heard: number, more: Partial<PlayerTransport> = {}, ms = 100) => {
+    now += ms;
+    transport = { ...transport, position_ms: Math.round(heard), heard_ms: heard, ...more };
+    channel({ kind: 'transport', id: t.id, ...transport });
+    await sleep(0);
+  };
+
+  const bars = () => tab.file!.events!.bars;
+  const drawnOf = (pass: number) => bars()[pass][2];
+  const start = (pass: number) => 1000 + 2000 * pass;
+  const viewOf = (more: Partial<SyncView> = {}): SyncView => ({
+    bars: bars().map((_, i) => start(i)), end: start(bars().length), holes: {}, points: {}, key: 0, tempo: 1, margin: 0.2,
+    q: 0.3, weak: false, doubtful: {}, unheard: [], ...more,
+  });
+  /** The first pass that repeats an earlier drawn bar, and that earlier one. */
+  const repeat = () => {
+    const second = bars().findIndex((b, i, all) => all.findIndex((o) => o[2] === b[2]) < i);
+    return { first: bars().findIndex((b) => b[2] === bars()[second][2]), second };
+  };
+
+  /** `sync.gp` shown in small rows, with a Player session; synced when `view` is given. */
+  async function open(view?: () => Partial<SyncView>, width = 376, height = 200) {
+    size = { width, height };
+    t = track(1, ['sync.gp']);
+    mock([t]);
+    transport = { ...idle };
+    mockIPC((cmd, args) => {
+      const a = (args ?? {}) as Record<string, unknown>;
+      calls.push([cmd, a]);
+      if (cmd === 'open_player') {
+        channel = (e) => (a.events as { onmessage: (e: PlayerEvent) => void }).onmessage(e);
+        return {
+          id: t.id, title: 'T', sources: [{ key: 'backing:backing', label: 'Backing' }], source: 'backing:backing',
+          duration_ms: 100000, sample_rate: 44100, peaks: [], mode: 'bpm',
+          tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120 }], multi: false }, speed_pct: 100,
+          loops: [], current_loop: null, loop_message: null, transport: { ...idle }, note: null, read_only: false, bpm_detect: null,
+        } satisfies PlayerSnapshot;
+      }
+      if (cmd === 'player_jump') {
+        transport = { ...transport, position_ms: a.position as number, heard_ms: a.position as number };
+        return transport;
+      }
+      if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'sync.gp', zoom: 100, lanes: {}, note: null };
+      if (cmd === 'read_tablature') return read(t.id, a.name as string);
+      if (cmd === 'get_tab_sync') return { view: null, note: null, running: null, ...syncs[`${t.id}/${a.name}`] };
+      return null;
+    });
+    selectTrack(t.id);
+    syncSelection(lib.library!.tracks[0]);
+    render(PlayerPane);
+    await opened('sync.gp');
+    await waitFor(() => expect(pl.status).toBe('active'));
+    if (view) await sync(view());
+    else await sleep(0);
+  }
+  async function sync(more: Partial<SyncView>) {
+    syncs[`${t.id}/sync.gp`] = { view: viewOf(more) };
+    cleanup();
+    resetTabSync();
+    render(PlayerPane);
+    await opened('sync.gp');
+    await waitFor(() => expect(tabSync.loaded?.view).toBeTruthy());
+    await sleep(0);
+  }
+
+  const layout = () => tab.sheet!.layout;
+  const cursor = () => document.querySelector<HTMLElement>('.tab-cursor');
+  const rowOfPass = (pass: number) => layout().rowOfBar(drawnOf(pass));
+  const rowElement = (row: number) => rowElements()[row - tabRows().top] as HTMLElement;
+  const move = (element: HTMLElement) => /^translate\((.+)px, (.+)px\)$/.exec(element.style.transform)!.slice(1).map(Number);
+  /** Where the cursor has to be at `ms`. */
+  const expectCursor = (ms: number) => {
+    const view = viewOf();
+    const place = placeAt(view.bars, view.end, view.holes, ms)!;
+    const row = rowOfPass(place.bar);
+    expect(cursor()!.closest('.tab-row')).toBe(rowElement(row));
+    const [x, y] = move(cursor()!);
+    expect(x).toBeCloseTo(layout().xAt(drawnOf(place.bar), place.part)! - 1.5, 6);
+    expect(y).toBeCloseTo(layout().staff(row)!.y, 6);
+    expect(parseFloat(cursor()!.style.height)).toBeCloseTo(layout().staff(row)!.height, 6);
+  };
+  /** A click, or a pointer move, in the middle of the drawn bar of a pass, whose row is brought into view. */
+  const onBar = async (pass: number, init: MouseEventInit = {}, type: 'click' | 'mouseMove' = 'click') => {
+    tab.topBar = drawnOf(pass);
+    await sleep(0);
+    const box = layout().barBox(drawnOf(pass))!;
+    const row = rowElement(box.row);
+    await fireEvent[type](row, { clientX: box.x + box.width / 2, ...init });
+    await sleep(0);
+    return row;
+  };
+  const cursorLogs = () => logs().filter((m) => m.startsWith('tab cursor '));
+
+  it('has nothing without a sync, and clicks do nothing', async () => {
+    await open();
+    await at(start(3), { playing: true });
+    await at(start(3) + 100);
+    expect(document.querySelector('.tab-under')).toBeNull();
+    expect(frames.size).toBe(0);
+    const row = await onBar(3);
+    await onBar(3, { shiftKey: true });
+    await onBar(3, {}, 'mouseMove');
+    expect(row.title).toBe('');
+    expect(of('player_jump')).toEqual([]);
+    expect(of('set_tab_point')).toEqual([]);
+  });
+
+  it('moves the cursor between the events, in a layer under the picture', async () => {
+    await open(() => ({}));
+    expect(cursor()).toBeNull();
+    await at(start(0) + 500);
+    expectCursor(start(0) + 500);
+    for (const row of rowElements()) {
+      expect([...row.children].map((c) => c.tagName)).toEqual(row.querySelector('.tab-under') ? ['DIV', 'svg'] : ['svg']);
+      expect(row.lastElementChild!.nextElementSibling).toBeNull();
+    }
+    expect(rowElement(rowOfPass(0)).firstElementChild!.className).toBe('tab-under');
+    expect(frames.size).toBe(0);
+
+    await at(start(0) + 600, { playing: true });
+    expect(frames.size).toBe(1);
+    await frame(60);
+    expectCursor(start(0) + 660);
+    await frame(40);
+    expectCursor(start(0) + 700);
+    // Only the cursor's transform is written.
+    const picture = rowElement(rowOfPass(0)).lastElementChild;
+    const writes: MutationRecord[] = [];
+    const observer = new MutationObserver((list) => writes.push(...list));
+    observer.observe(screen.getByTestId('tab-rows'), { subtree: true, childList: true, attributes: true });
+    await frame(30);
+    await frame(30);
+    writes.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(writes.map((w) => [w.target, w.attributeName])).toEqual([[cursor(), 'style'], [cursor(), 'style']]);
+    expect(rowElement(rowOfPass(0)).lastElementChild).toBe(picture);
+
+    await at(start(0) + 700, { speed_pct: 50 }, 0);
+    await at(start(0) + 750);
+    await frame(100);
+    expectCursor(start(0) + 800);
+    for (const held of [{ counting_in: true }, { playing: false }]) {
+      await at(start(0) + 900, { playing: true, counting_in: false, ...held });
+      expect(frames.size).toBe(0);
+      await frame(200);
+      expectCursor(start(0) + 900);
+    }
+    await at(0, { playing: false });
+    expect(cursor()).toBeNull();
+    expect(cursorLogs()).toEqual([`tab cursor bar=0 row=${rowOfPass(0)}`]);
+  });
+
+  it('stops the frames when the view is left', async () => {
+    await open(() => ({}));
+    await at(start(0), { playing: true });
+    expect(frames.size).toBe(1);
+    cleanup();
+    expect(frames.size).toBe(0);
+  });
+
+  it('puts the row being played on top, also back at a repeat, and logs each bar once', async () => {
+    await open(() => ({}));
+    const { first, second } = repeat();
+    const last = bars().length - 1;
+    for (const pass of [first, second, last, first]) {
+      await at(start(pass) + 10, { playing: true });
+      expect(tabRows().top, `pass ${pass}`).toBe(rowOfPass(pass));
+      expectCursor(start(pass) + 10);
+    }
+    calls = [];
+    await at(start(second), { playing: true });
+    await at(start(second) + 100);
+    await frame();
+    expect(cursorLogs()).toEqual([`tab cursor bar=${second} row=${rowOfPass(second)}`]);
+    // Paused, one can look around; the next event at the same place brings nothing back.
+    await at(start(last), { playing: false });
+    await fireEvent.wheel(screen.getByTestId('tab-area'), { deltaY: -10000 });
+    await at(start(last));
+    expect(tabRows().top).toBe(0);
+    expect(tabSync.following).toBe(true);
+    expect(cursor()).toBeNull();
+    // Play goes back to the cursor.
+    await at(start(last), { playing: true });
+    expect(tabRows().top).toBe(rowOfPass(last));
+  });
+
+  it('stops following at the wheel while it plays; the button, a click and Play follow again', async () => {
+    await open(() => ({}));
+    const last = bars().length - 1;
+    const away = async () => {
+      await at(start(last), { playing: true });
+      await fireEvent.wheel(screen.getByTestId('tab-area'), { deltaY: -10000 });
+      await at(start(last) + 100);
+      expect(tabSync.following).toBe(false);
+      expect(tabRows().top).toBe(0);
+      expect(screen.getByTestId('tab-sync').getAttribute('data-state-sync')).toBe('follow');
+    };
+    const back = async () => {
+      expect(tabSync.following).toBe(true);
+      expect(tabRows().top).toBe(rowOfPass(last));
+    };
+    await away();
+    expect(logs()).toContain('tab follow=off via=wheel');
+    await press('tab-sync');
+    await back();
+    await away();
+    follow('key');
+    await sleep(0);
+    await back();
+    await away();
+    await at(start(last), { playing: false });
+    await at(start(last), { playing: true });
+    await back();
+    expect(logs()).toContain('tab follow=on via=play');
+    await away();
+    // A click on a bar of another row jumps there.
+    await fireEvent.click(rowElement(0), { clientX: layout().barBox(0)!.x + 2 });
+    await sleep(0);
+    expect(of('player_jump').at(-1)).toMatchObject({ position: start(0), beat: false });
+    expect(tabSync.following).toBe(true);
+    expect(tabRows().top).toBe(0);
+    expect(logs()).toContain('tab follow=on via=click');
+  });
+
+  it('plays from the pass nearest in time of a clicked bar, and says when there is none', async () => {
+    await open(() => ({}));
+    const { first, second } = repeat();
+    for (const [near, pass, time] of [[start(first), first, 1], [start(second) + 10, second, 2]]) {
+      await at(near);
+      const row = await onBar(first, {}, 'mouseMove');
+      expect(row.title).toBe('Click: play from here. Shift + click: this bar starts here.');
+      await onBar(first);
+      expect(of('player_jump').at(-1)).toEqual({ id: t.id, position: start(pass), beat: false });
+      expect(logs()).toContain(`tab click bar=${pass} pass=${time} ms=${start(pass)}`);
+    }
+    const jumps = of('player_jump').length;
+    const missing = bars().length - 1;
+    await sync({ bars: viewOf().bars.map((ms, i) => (drawnOf(i) === drawnOf(missing) ? null : ms)), doubtful: { [first]: 'time' } });
+    await at(start(first));
+    expect((await onBar(missing, {}, 'mouseMove')).title).toBe('This bar is not in the recording.');
+    await onBar(missing);
+    expect(of('player_jump')).toHaveLength(jumps);
+    expect((await onBar(first, {}, 'mouseMove')).title).toBe('May be out of time. Click: play from here. Shift + click: this bar starts here.');
+  });
+
+  it('sets the point of a Shift + clicked bar where the sound is, and marks the points', async () => {
+    await open(() => ({}));
+    const { first, second } = repeat();
+    await at(start(second) + 40, { playing: true });
+    await at(start(second) + 100.4);
+    now += 30;
+    await onBar(first, { shiftKey: true });
+    expect(of('set_tab_point').at(-1)).toMatchObject({ bar: second, ms: start(second) + 130 });
+    expect(of('player_jump')).toEqual([]);
+
+    job({ phase: 'cancelled' });
+    await sync({ points: { '0': start(0), [second]: start(second) } });
+    tab.topBar = 0;
+    await at(0, { playing: false });
+    const marks = () => [...document.querySelectorAll<HTMLElement>('.tab-point')];
+    const shown = () => [0, second].filter((pass) => rowOfPass(pass) >= tabRows().top && rowOfPass(pass) < tabRows().top + tabRows().shown);
+    expect(marks().map((m) => Number(m.dataset.bar)).sort((a, b) => a - b)).toEqual(shown().map(drawnOf).sort((a, b) => a - b));
+    expect(shown().length).toBeGreaterThan(0);
+    const staff = layout().staff(rowOfPass(0))!;
+    expect(move(marks()[0])).toEqual([layout().barBox(drawnOf(0))!.x - 6, staff.y + staff.height]);
+    expect(marks()[0].closest('.tab-under')!.nextElementSibling!.tagName).toBe('svg');
+  });
+
+  it('shows the red of the pass being played, else of the one a click would go to', async () => {
+    await open();
+    const { first, second } = repeat();
+    await sync({ doubtful: { [second]: 'time' } });
+    const red = () => rowElement(rowOfPass(first)).querySelectorAll('text[fill="#FF5C5C" i]').length;
+    const show = async (ms: number) => {
+      tab.topBar = drawnOf(first);
+      await sleep(0);
+      await at(ms);
+      tab.topBar = drawnOf(first);
+      await sleep(0);
+    };
+    ui.theme = 'dark';
+    await sleep(0);
+    await show(start(first));
+    expect(red()).toBe(0);
+    await show(start(second));
+    expect(red()).toBeGreaterThan(0);
+    expect(rowElement(rowOfPass(first)).lastElementChild!.tagName).toBe('svg');
+  });
+
+  it('keeps the row of the cursor on top through zoom and another lane; not following, the first bar', async () => {
+    await open(() => ({}), 376, 300);
+    const pass = 20;
+    const onTop = () => {
+      expect(tabRows().top).toBe(rowOfPass(pass));
+      expectCursor(start(pass));
+    };
+    await at(start(pass));
+    onTop();
+    zoomTab(1);
+    await sleep(0);
+    onTop();
+    chooseLane(tab.file!.lanes[1].index);
+    await sleep(0);
+    onTop();
+    ui.playerHidden = 'all';
+    resize(376, 500);
+    await sleep(0);
+    onTop();
+
+    stopFollowing('panel');
+    tab.topBar = 0;
+    await sleep(0);
+    zoomTab(1);
+    await sleep(0);
+    expect(tabRows().top).toBe(0);
   });
 });

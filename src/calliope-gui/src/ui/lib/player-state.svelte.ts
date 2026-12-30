@@ -39,6 +39,9 @@ const STOPPED: PlayerTransport = {
   heard_ms: 0, loop_playing: false, bpm: 0, played_bpm: 0, speed_pct: 100, tempo_index: null, training: null,
 };
 
+/** When the last transport arrived (`performance.now`), and `heard_ms` of the one before it. */
+export const transportClock = { at: 0, before: 0 };
+
 export const pl = $state({
   status: 'inactive' as PlayerStatus,
   trackId: null as string | null,
@@ -224,6 +227,7 @@ function applySnapshot(s: PlayerSnapshot): void {
   };
   const sameStarts = oldStarts.length === s.tempo.segments.length && oldStarts.every((v, i) => v === s.tempo.segments[i].start_ms);
   if (sameStarts) dropSelectionOnMove(transport.tempo_index);
+  stampTransport();
   pl.transport = { ...transport };
   pl.detect = s.bpm_detect ? { ...s.bpm_detect } : null;
   logReadout();
@@ -267,9 +271,16 @@ function dropSelectionOnMove(next: number | null): void {
   if (pl.section !== null && next !== pl.transport.tempo_index && next !== pl.section) pl.section = null;
 }
 
+/** Called before a transport is taken. */
+function stampTransport(): void {
+  transportClock.before = pl.transport.heard_ms;
+  transportClock.at = performance.now();
+}
+
 /** Takes a transport; when the playhead moved into another section the selection is dropped, so the actions follow it. */
 function setTransport(t: PlayerTransport): void {
   dropSelectionOnMove(t.tempo_index);
+  stampTransport();
   pl.transport = t;
   logReadout();
 }
@@ -446,6 +457,20 @@ export async function seekClick(ms: number): Promise<void> {
     (id) => playerJump(id, ms, true),
     (t) => `player jump position=${t.position_ms} requested=${Math.round(ms)}`,
   );
+}
+
+/** A click on a bar of the synced tab: an instant jump to its start. False when it was not made. */
+export async function jumpToBar(ms: number, line: string): Promise<boolean> {
+  let done = false;
+  await transportCall(
+    'player_jump',
+    (id) => playerJump(id, ms, false),
+    () => {
+      done = true;
+      return line;
+    },
+  );
+  return done;
 }
 
 export async function setBpm(bpm: number): Promise<void> {

@@ -14,6 +14,7 @@ const WRITE_DELAY_MS = 50;
 
 export interface TabSheet {
   file: TabFile;
+  lane: number;
   layout: TabLayout;
   zoom: number;
   width: number;

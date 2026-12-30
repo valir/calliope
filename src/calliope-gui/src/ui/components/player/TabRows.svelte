@@ -3,7 +3,13 @@
   import { onMount, untrack } from 'svelte';
   import { ui } from '$lib/app-state.svelte';
   import { frontendLog } from '$lib/ipc';
+  import { pl } from '$lib/player-state.svelte';
   import { layoutTab } from '$lib/tab-sheet';
+  import {
+    clickBar, drawnBars, follow, going, heardMs, lookAround, running, setPointAtBar, syncRed, syncView, tabSync,
+  } from '$lib/tab-sync.svelte';
+  import { TabMarks } from '$lib/tab-marks';
+  import { passOf, placeAt } from '$lib/tab-follow';
   import { canMoveTab, failTab, moveTab, noRoom, showAdded, shownLane, tab, tabRows } from '$lib/tab-state.svelte';
 
   const RESIZE_DELAY_MS = 100;
@@ -21,6 +27,16 @@
   let width = $state(0);
   let logged = '';
   let wheel = 0;
+
+  const marks = new TabMarks();
+  /** The layout's row that is the first of `rows`; `tabRows()` is ahead until the rows are drawn again. */
+  let drawnTop = 0;
+  /** The row of the cursor when it was last placed; -1 = put it on top again. */
+  let lastRow = -1;
+  let lastBar = -1;
+  let lastRed: unknown = null;
+  let lastLayout = '';
+  let lastWant = '';
 
   /** Puts the row of a bar (counted from 0) at the top. */
   export function showBar(bar: number): void {
@@ -65,7 +81,7 @@
       const start = performance.now();
       try {
         const layout = layoutTab(file, lane, w, zoom, dark);
-        tab.sheet = { file, layout, zoom, width: w, ms: Math.round(performance.now() - start) };
+        tab.sheet = { file, lane, layout, zoom, width: w, ms: Math.round(performance.now() - start) };
       } catch (error) {
         failTab(file.name, error);
       }
@@ -94,6 +110,8 @@
               const row = document.createElement('div');
               row.className = 'tab-row';
               row.append(sheet.layout.draw(top + i));
+              row.addEventListener('click', (e) => onRowClick(row, top + i, e));
+              row.addEventListener('mousemove', (e) => onRowPointer(row, top + i, e));
               return row;
             }),
           );
@@ -107,10 +125,146 @@
       // A new layout is logged also when its numbers are the same (another lane).
       if (drawn !== sheet || line !== logged) void frontendLog(`${line} layout_ms=${sheet.ms}`);
       drawn = sheet;
+      drawnTop = top;
       drawnRows = `${top} ${shown}`;
       logged = line;
       showAdded();
+      update(true);
     });
+  });
+
+  // --- the synced tab: cursor, red notes, points ---
+
+  /** The drawn bar under the pointer. */
+  function barUnder(row: HTMLElement, index: number, e: MouseEvent): number | null {
+    return tab.sheet?.layout.barAt(index, e.clientX - row.getBoundingClientRect().left) ?? null;
+  }
+
+  function onRowClick(row: HTMLElement, index: number, e: MouseEvent): void {
+    if (!syncView() || e.ctrlKey || e.altKey || e.metaKey) return;
+    const bar = barUnder(row, index, e);
+    if (bar === null) return;
+    void (e.shiftKey ? setPointAtBar(bar) : clickBar(bar));
+  }
+
+  function onRowPointer(row: HTMLElement, index: number, e: MouseEvent): void {
+    const view = syncView();
+    const bar = view ? barUnder(row, index, e) : null;
+    let title = '';
+    if (view && bar !== null) {
+      const drawn = drawnBars();
+      const pass = passOf(view.bars, drawn, bar, heardMs() ?? pl.transport.position_ms);
+      const doubt = view.doubtful[pass];
+      title =
+        pass < 0 ? 'This bar is not in the recording.'
+        : `${doubt ? 'May be out of time. ' : syncRed()?.[pass].size ? 'Not heard in the recording. ' : ''}Click: play from here. Shift + click: this bar starts here.`;
+    }
+    if (row.title !== title) row.title = title;
+  }
+
+  /** The red of a row: of each bar the pass being played, else the one a click would go to. */
+  function paintRows(playing: number, ms: number): void {
+    const sheet = tab.sheet!;
+    const red = syncRed();
+    const view = syncView();
+    const drawn = drawnBars();
+    [...rows.children].forEach((element, i) => {
+      const { firstBar, lastBar } = sheet.layout.rows[drawnTop + i];
+      const keys = new Set<string>();
+      for (let bar = firstBar; view && red && bar <= lastBar; bar++) {
+        let pass = drawn[playing] === bar ? playing : passOf(view.bars, drawn, bar, ms);
+        // In no pass in the recording: that is red too.
+        if (pass < 0) pass = drawn.indexOf(bar);
+        for (const key of red[pass] ?? []) keys.add(key);
+      }
+      const svg = sheet.layout.paint(drawnTop + i, keys);
+      if (element.lastElementChild !== svg) element.lastElementChild!.replaceWith(svg);
+    });
+  }
+
+  /**
+   * Puts cursor, red and points where they belong. Called for every frame while the music moves; only the
+   * cursor's transform is written then, unless it enters another bar. `changed`: the rows or the sync are new.
+   */
+  function update(changed = false): void {
+    const sheet = tab.sheet;
+    if (!sheet || sheet.file !== tab.file) return;
+    const view = syncView();
+    const events = sheet.file.events;
+    try {
+      if (!view || !events) {
+        marks.clear(rows);
+        if (lastRed) paintRows(-1, 0);
+        lastRow = lastBar = -1;
+        lastRed = null;
+        return;
+      }
+      const ms = heardMs();
+      const place = ms === null ? null : placeAt(view.bars, view.end, view.holes, ms);
+      const playing = place?.bar ?? -1;
+      const entered = playing !== lastBar;
+      lastBar = playing;
+
+      const red = syncRed();
+      if (changed || entered || red !== lastRed || !running()) paintRows(playing, ms ?? pl.transport.position_ms);
+      lastRed = red;
+
+      if (changed) marks.points(rows, sheet.layout, drawnTop, Object.keys(view.points).map((p) => events.bars[Number(p)]?.[2]));
+
+      // Zoom, size, hiding and another lane give a new layout; Play, `F` and a click ask by themselves.
+      const layout = `${sheet.lane} ${sheet.width} ${sheet.zoom} ${tab.space}`;
+      const want = `${tabSync.following} ${tabSync.retop}`;
+      if (layout !== lastLayout || want !== lastWant) lastRow = -1;
+      lastLayout = layout;
+      lastWant = want;
+
+      if (!place) {
+        marks.cursor(null);
+        return;
+      }
+      const bar = events.bars[place.bar][2];
+      const row = sheet.layout.rowOfBar(bar);
+      if (entered) void frontendLog(`tab cursor bar=${place.bar} row=${row}`);
+      if (row !== lastRow && row >= 0) {
+        lastRow = row;
+        if (tabSync.following) tab.topBar = sheet.layout.rows[row].firstBar;
+      }
+      marks.cursor(rows.children[row - drawnTop] ?? null, sheet.layout, row, bar, place.part, changed || entered);
+    } catch (error) {
+      failTab(sheet.file.name, error);
+    }
+  }
+
+  // A new sync, or one that is gone, and the points.
+  $effect(() => {
+    void [syncView(), syncRed()];
+    untrack(() => update(true));
+  });
+  // Every transport: a jump while paused, and the start of the music.
+  $effect(() => {
+    void [pl.transport, pl.status, tabSync.following, tabSync.retop];
+    untrack(() => update());
+  });
+
+  const playing = $derived(going());
+  let went = untrack(() => playing);
+  $effect(() => {
+    const now = playing;
+    untrack(() => {
+      if (now && !went) follow('play');
+      went = now;
+    });
+  });
+
+  // One loop, only while the cursor moves.
+  const moving = $derived(running() && pl.status === 'active' && syncView() !== null && tab.sheet !== null);
+  $effect(() => {
+    if (!moving) return;
+    let frame = requestAnimationFrame(function step() {
+      update();
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
   });
 
   function onWheel(e: WheelEvent): void {
@@ -130,7 +284,7 @@
     const steps = Math.trunc(wheel / WHEEL_STEP);
     if (steps === 0) return;
     wheel -= steps * WHEEL_STEP;
-    moveTab(steps);
+    lookAround('wheel', () => moveTab(steps));
   }
 </script>
 
@@ -143,7 +297,7 @@
         {tab.error || `No room for a row of the tab. ${WAY_OUT[ui.playerHidden]}`}
       </p>
     {/if}
-    <!-- Filled by the effect above; a cursor of a later feature goes into the same container. -->
+    <!-- Filled by the effects above. -->
     <div bind:this={rows} class="relative" data-testid="tab-rows"></div>
   </div>
 </div>

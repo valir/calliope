@@ -10,6 +10,7 @@
   import { blurAfterClick, ownerOf, playerKey, PLAYER_KEYS, type PlayerAction } from '$lib/player-keys';
   import { hidePlayerParts, ui } from '$lib/app-state.svelte';
   import { pageTab, tab, zoomTab } from '$lib/tab-state.svelte';
+  import { follow, lookAround, setPointHere, syncView, undoPoint } from '$lib/tab-sync.svelte';
   import { sectionClicks, sectionCountIn } from '$lib/section-meta';
   import { DEFAULT_TRAINING } from '$lib/speed-format';
   import ShortcutsDialog from '../components/player/ShortcutsDialog.svelte';
@@ -93,8 +94,11 @@
       }
       case 'zoom-in': return zoomTab(1);
       case 'zoom-out': return zoomTab(-1);
-      case 'page-up': return pageTab(-1);
-      case 'page-down': return pageTab(1);
+      case 'page-up': return lookAround('key', () => pageTab(-1));
+      case 'page-down': return lookAround('key', () => pageTab(1));
+      case 'tab-point': return void setPointHere();
+      case 'tab-undo': return void undoPoint();
+      case 'tab-follow': return follow('key');
       case 'hide': return hidePlayerParts(ui.playerHidden === 'all' ? 'none' : 'all', 'key');
       case 'help':
         shortcuts = true;
@@ -107,7 +111,8 @@
     const owner = ownerOf(e.target);
     const action = playerKey(e, owner);
     const forTab = action === 'zoom-in' || action === 'zoom-out' || action === 'page-up' || action === 'page-down';
-    if (action === null || (forTab && tab.sheet === null)) {
+    const forSync = action === 'tab-point' || action === 'tab-undo' || action === 'tab-follow';
+    if (action === null || ((forTab || forSync) && tab.sheet === null) || (forSync && !syncView())) {
       // Letters on a closed dropdown must not pick an entry.
       if (owner === 'dropdown' && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) e.stopPropagation();
       return;

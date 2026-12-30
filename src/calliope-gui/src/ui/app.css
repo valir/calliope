@@ -158,3 +158,42 @@
 	font-family: 'Bravura';
 	font-size: 36px;
 }
+
+/* The synced tab's cursor, tint and points: a layer before the row's picture. Both are positioned, so the
+   picture, with alphaTab's logo, is painted over the layer. */
+.tab-row {
+	position: relative;
+	user-select: none;
+	--tab-cursor: #0284c7;
+}
+.dark .tab-row {
+	--tab-cursor: #38bdf8;
+}
+.tab-row svg {
+	position: relative;
+}
+.tab-under {
+	position: absolute;
+	inset: 0;
+}
+.tab-under > * {
+	position: absolute;
+	top: 0;
+	left: 0;
+}
+.tab-cursor {
+	width: 3px;
+	background: var(--tab-cursor);
+}
+.tab-tint {
+	background: color-mix(in srgb, var(--tab-cursor) 16%, transparent);
+}
+.tab-point {
+	width: 12px;
+	height: 9px;
+	background: var(--tab-cursor);
+	clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.tab-under ~ svg {
+	cursor: pointer;
+}

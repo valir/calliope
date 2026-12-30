@@ -5,7 +5,7 @@ export type PlayerAction =
   | 'play' | 'stop' | 'rew' | 'ff' | 'slower' | 'faster' | 'speed-reset'
   | 'loop-play' | 'loop-on' | 'count-in' | 'train' | 'prev-loop' | 'next-loop' | 'add-loop' | 'mark-start' | 'mark-end'
   | 'section-start' | 'section-end' | 'click'
-  | 'zoom-in' | 'zoom-out' | 'page-up' | 'page-down' | 'hide' | 'help';
+  | 'zoom-in' | 'zoom-out' | 'page-up' | 'page-down' | 'tab-point' | 'tab-undo' | 'tab-follow' | 'hide' | 'help';
 
 export interface PlayerKey {
   /** `KeyboardEvent.key`; letters in lower case. */
@@ -42,6 +42,9 @@ export const PLAYER_KEYS: readonly PlayerKey[] = [
   k('-', 'zoom-out', 'Zoom the tab out', true),
   k('PageUp', 'page-up', 'Move up through the tab', true),
   k('PageDown', 'page-down', 'Move down through the tab', true),
+  k('d', 'tab-point', 'Synced tab: the bar at the cursor starts here'),
+  k('u', 'tab-undo', 'Synced tab: undo the last point'),
+  k('f', 'tab-follow', 'Synced tab: follow the music'),
   k('h', 'hide', 'Hide all / show all'),
   k('?', 'help', 'This list'),
 ];

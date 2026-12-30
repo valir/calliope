@@ -5,12 +5,20 @@ import {
   cancelTabSync, frontendLog, getTabSync, setTabPoint, startTabSync, type SyncEvent, type SyncState, type SyncView,
 } from './ipc';
 import { lib } from './library-state.svelte';
+import { jumpToBar, pl, transportClock } from './player-state.svelte';
+import { nearestBar, passOf } from './tab-follow';
 import { redKeys, type TabFile } from './tab-sheet';
 import { shownLane, tab } from './tab-state.svelte';
 
 /** For a job whose channel is gone (the page was loaded again). */
 const POLL_MS = 500;
 const BUSY = 'Another sync is running.';
+/** The cursor runs on this long after the last transport at most. */
+const RUN_ON_MS = 300;
+/** Smaller steps back are not shown. */
+const TREMBLE_MS = 60;
+/** A larger step from one transport to the next is a jump. */
+const JUMP_MS = 500;
 const STEMS = ['guitar', 'bass', 'drums', 'vocals', 'other', 'piano'];
 
 export interface SyncJob {
@@ -37,6 +45,8 @@ class TabSync {
   result = $state.raw<{ key: string; error: string | null } | null>(null);
   /** The tab follows the music. */
   following = $state(true);
+  /** Counts up when the row of the cursor has to go to the top, also without another row. */
+  retop = $state(0);
   /** The changes of points since the tab was opened, the last one at the end. */
   history = $state.raw<PointStep[]>([]);
 }
@@ -67,6 +77,7 @@ export function resetTabSync(): void {
   tabSync.result = null;
   tabSync.following = true;
   tabSync.history = [];
+  shown = 0;
 }
 
 export const shownKey = (): string | null => (tab.file && tab.trackId ? `${tab.trackId}/${tab.file.name}` : null);
@@ -146,6 +157,7 @@ export function syncBlocked(): string | null {
 export const syncReady = (): boolean => tabSync.loaded !== null && tabSync.loaded.key === shownKey();
 
 export function follow(via: string): void {
+  tabSync.retop++;
   if (tabSync.following) return;
   tabSync.following = true;
   log(`tab follow=on via=${via}`);
@@ -263,7 +275,7 @@ async function run(request: Request): Promise<void> {
     tabSync.loaded = { key, view: e.view, note: null };
     if (!point) {
       tabSync.history = [];
-      tabSync.following = true;
+      follow('sync');
     } else if (point.undo) {
       tabSync.history = tabSync.history.slice(0, -1);
     } else {
@@ -314,4 +326,80 @@ export const setPoint = (bar: number, ms: number | null): Promise<void> =>
 export async function undoPoint(): Promise<void> {
   const last = tabSync.history.at(-1);
   if (last) await changePoint(last.bar, last.ms, true);
+}
+
+// --- playback ---
+
+/** The position shown last. */
+let shown = 0;
+
+/** Play is on, also in a count-in. */
+export const going = (): boolean => pl.transport.playing || pl.transport.counting_in || pl.transport.resume_pending;
+
+/** The music moves: not paused and not counting in. */
+export const running = (): boolean =>
+  pl.transport.playing && !pl.transport.counting_in && !pl.transport.resume_pending;
+
+/**
+ * Where the sound is now, in ms: `heard_ms` of the last transport, run on by the time since it came. Null when
+ * the Player does not have the track of the tab.
+ */
+export function heardMs(): number | null {
+  if (pl.status !== 'active' || pl.trackId !== tab.trackId) return null;
+  const t = pl.transport;
+  let ms = t.heard_ms;
+  if (running()) {
+    const step = t.heard_ms - transportClock.before;
+    // The same value twice: the sound has not reached the target of a jump yet.
+    if (step > 0 && step <= JUMP_MS) {
+      ms += Math.min(RUN_ON_MS, Math.max(0, performance.now() - transportClock.at)) * (t.speed_pct / 100);
+      const current = pl.snap?.current_loop ?? null;
+      const loop = current === null ? undefined : pl.snap?.loops[current];
+      const end = loop && (t.loop_playing || loop.repeat) ? loop.end_ms : null;
+      if (end !== null && t.heard_ms < end) ms = Math.min(ms, Math.max(t.heard_ms, end - 1));
+    }
+    if (ms < shown && shown - ms < TREMBLE_MS) ms = shown;
+  }
+  shown = ms;
+  return ms;
+}
+
+/** Runs `move` (wheel, Page Up / Down). When it moves a synced tab that plays, the tab stops following. */
+export function lookAround(via: string, move: () => void): void {
+  const before = tab.topBar;
+  move();
+  if (tab.topBar !== before && going() && syncView()) stopFollowing(via);
+}
+
+/** The drawn bar of each played bar. */
+export const drawnBars = (): number[] => tab.file?.events?.bars.map((bar) => bar[2]) ?? [];
+
+/** A click on a drawn bar plays from its pass nearest to the present position. */
+export async function clickBar(drawnBar: number): Promise<void> {
+  const view = syncView();
+  if (!view) return;
+  const drawn = drawnBars();
+  const pass = passOf(view.bars, drawn, drawnBar, heardMs() ?? pl.transport.position_ms);
+  if (pass < 0) return;
+  const ms = view.bars[pass]!;
+  const time = drawn.slice(0, pass + 1).filter((bar) => bar === drawnBar).length;
+  if (await jumpToBar(ms, `tab click bar=${pass} pass=${time} ms=${ms}`)) follow('click');
+}
+
+/** Shift + click: that bar (its nearest pass) starts where the sound is. */
+export async function setPointAtBar(drawnBar: number): Promise<void> {
+  const view = syncView();
+  const ms = heardMs();
+  if (!view || ms === null) return;
+  const pass = passOf(view.bars, drawnBars(), drawnBar, ms);
+  if (pass >= 0) await setPoint(pass, ms);
+}
+
+/** `D`: the bar line nearest to the cursor starts where the sound is. */
+export async function setPointHere(): Promise<void> {
+  const view = syncView();
+  const ms = heardMs();
+  if (!view || ms === null) return;
+  const bar = nearestBar(view.bars, ms);
+  if (bar >= 0) await setPoint(bar, ms);
 }
