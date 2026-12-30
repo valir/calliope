@@ -571,7 +571,8 @@
   nearest to the present position; a bar that is not in the recording does nothing. **Shift + click** sets "this bar
   starts here" at what is heard, and `D` does it for the bar line nearest to the cursor; without a cursor (before the
   first bar, after the end) `D` does nothing, Shift + click still works. In a repeat with a time for one pass only,
-  Shift + click takes the other when what is heard is nearer to where that one belongs. `U` takes back the last
+  Shift + click takes the other when what is heard is nearer to where that one belongs and more
+  than half a bar from the start of the one with a time. `U` takes back the last
   change of a point made since the tab was opened or last synced. A point is exact; the bars between its
   neighbouring points are matched again. For an exact one, pause, move the position (mouse wheel over the time box,
   100 ms a notch, 10 ms with Shift; the panels must be shown, "Hide all" takes the box off the screen) and press `D`

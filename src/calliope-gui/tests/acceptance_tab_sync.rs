@@ -1091,3 +1091,40 @@ fn points_of_the_full_audio_are_not_taken_over_to_stems() {
     assert!(done(&all).points.is_empty());
     assert_eq!(dropped(&all), 1);
 }
+
+#[test]
+fn a_cancelled_or_refused_sync_after_a_changed_recording_loses_no_point() {
+    let (env, before) = with_two_points();
+    put_again(&env, 0);
+    let saved = env.saved();
+
+    // Refused: the tab does not fit.
+    let other = song(3, BARS);
+    let all = run(
+        |sink| do_start_tab_sync(&env.repo, &env.sync, ID, TAB, &other, true, sink),
+        |_| {},
+    );
+    failed(&all);
+    assert_eq!(env.saved(), saved);
+
+    // Cancelled while matching, with either answer about the points.
+    let phase: At = |f| f > 0.45;
+    for keep in [true, false] {
+        let state = Arc::new(new_state(&env.repo));
+        let cancel = state.clone();
+        let all = run(
+            |sink| do_start_tab_sync(&env.repo, &state, ID, TAB, &events(), keep, sink),
+            move |f| {
+                if phase(f) {
+                    cancel.cancel();
+                }
+            },
+        );
+        assert_eq!(all.last(), Some(&SyncEvent::Cancelled), "keep={keep}");
+        assert_eq!(env.saved(), saved, "keep={keep}");
+    }
+
+    // The points are still there for the next one.
+    let all = start(&env, &env.sync, true);
+    assert_eq!((done(&all).points, dropped(&all)), (before.points, 0));
+}

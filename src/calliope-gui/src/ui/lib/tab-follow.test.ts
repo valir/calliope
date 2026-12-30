@@ -73,6 +73,20 @@ describe('pointPassOf', () => {
     [8000, 3],
     [20000, 3],
   ])('at %i ms is %i', (ms, want) => expect(pointPassOf(times, bars, 0, ms)).toBe(want));
+  // |: A B :| C, one time through not in the recording: B at 3000 is next to the gap.
+  it.each([
+    ['second', [1000, 3000, null, null, 5000], 1, 1],
+    ['first', [null, null, 1000, 3000, 5000], 0, 2],
+  ])('is the pass with a time near its start, also beside the gap (%s missing)', (_, starts, bar, want) => {
+    for (const off of [-900, -30, 0, 30, 500, 900]) {
+      expect(pointPassOf(starts, [0, 1, 0, 1, 2], bar, starts[want]! + off), `${off} ms`).toBe(want);
+    }
+  });
+  it('is the pass with a time in a repeat of one bar, and the other one well away from it', () => {
+    const starts = [1000, 3000, null, 5000, 7000];
+    for (const off of [-30, 30, 500]) expect(pointPassOf(starts, [0, 1, 1, 2, 3], 1, 3000 + off)).toBe(1);
+    expect(pointPassOf(starts, [0, 1, 1, 2, 3], 1, 4900)).toBe(2);
+  });
   it('has the timed pass on a tie, the only kind there is, or none', () => {
     expect(pointPassOf([1000, null, 5000], [0, 0, 1], 0, 1000)).toBe(0);
     expect(pointPassOf([1000, 3000], [0, 0], 0, 2900)).toBe(1);

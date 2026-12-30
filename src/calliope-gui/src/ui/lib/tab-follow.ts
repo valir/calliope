@@ -70,14 +70,25 @@ function missing(bars: (number | null)[], drawn: number[], drawnBar: number, ms:
 export const missingPassOf = (bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number =>
   missing(bars, drawn, drawnBar, ms).pass;
 
+/** The usual length of a bar: the median from one start to the next one, where both bars have a time. */
+function usualLength(bars: (number | null)[]): number {
+  const lengths = bars
+    .flatMap((start, i) => (start !== null && bars[i + 1] != null ? [bars[i + 1]! - start] : []))
+    .sort((a, b) => a - b);
+  return lengths[Math.floor(lengths.length / 2)] ?? 0;
+}
+
 /**
  * The pass of a drawn bar that a point at `ms` is for: the one without a time when `ms` is nearer to the gap it
- * belongs in than to the start of every pass with a time; -1 when the bar is not drawn from any.
+ * belongs in than to the start of every pass with a time; -1 when the bar is not drawn from any. The gap reaches
+ * over the bar before it, which may be the pass with a time: within half a bar of its start it is always that one.
  */
 export function pointPassOf(bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number {
   const timed = passOf(bars, drawn, drawnBar, ms);
+  if (timed < 0) return missingPassOf(bars, drawn, drawnBar, ms);
+  const off = Math.abs(bars[timed]! - ms);
   const gap = missing(bars, drawn, drawnBar, ms);
-  return timed < 0 || gap.dist < Math.abs(bars[timed]! - ms) ? gap.pass : timed;
+  return off > usualLength(bars) / 2 && gap.dist < off ? gap.pass : timed;
 }
 
 /** Index of the non-null bar whose start is nearest to `ms`, earlier one on a tie; -1 when none. */

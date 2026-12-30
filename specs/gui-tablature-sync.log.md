@@ -22,3 +22,5 @@ reviewer | round 1 | reviewer | CHANGES REQUIRED: 1 major (points lost after a c
 fix round 1 | points kept or counted after a change of the recording, Shift + click and red notes of a missing pass, 10 ms steps with Shift + wheel, a message that stayed, D without a cursor | implementer (sonnet) | done; `stretch::tests::tone_keeps_pitch` (not of this feature) failed once in the full run, 443.5 Hz with a limit of 443, and passed 40 times alone and in the repeated run
 reviewer | round 2 | reviewer | APPROVED, 4 minor findings: a missing test and two documents done; 10 ms steps do not show in the time box (tenths), left to the owner
 GUI suite | on 569b8db | orchestrator | 91 of 91; after it only a unit test and documents changed
+tester | round 2 | tester | 4 of 5 fixes PASS; 1 major regression of fix round 1: beside a missing repeat, Shift + click set the point on the wrong pass; 1 test added
+fix round 2 | within half a bar of its start the pass with a time is taken | orchestrator | done, with the tester's cases, which fail without the fix
