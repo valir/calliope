@@ -174,3 +174,18 @@ export function clampMoveSteps(segs: MoveSeg[], i: number, steps: number, durati
   const hi = (next ? next.start_ms : durationMs) - 60000 / segs[i].bpm;
   return dragSteps(ref, ref + steps * fineMs(prev.bpm), prev.bpm, lo, hi, moveLimit(segs, i));
 }
+
+/** Left edges of `size`-wide boxes centred on `xs`, in the order of `xs`, shifted so they do not overlap. */
+export function markSlots(xs: number[], size: number, width: number): number[] {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b);
+  const left: number[] = new Array(xs.length);
+  let prev = -Infinity;
+  for (const i of order) {
+    prev = left[i] = Math.max(prev + size, Math.min(Math.max(xs[i] - size / 2, 0), width - size));
+  }
+  let next = width;
+  for (let k = order.length - 1; k >= 0; k--) {
+    next = left[order[k]] = Math.min(left[order[k]], next - size);
+  }
+  return left;
+}

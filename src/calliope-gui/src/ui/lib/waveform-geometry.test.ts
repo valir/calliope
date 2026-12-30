@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { columns, xOf, loopMarks, fineMs, sectionMarks, labelFits, dragSteps, offsetSteps, moveRefMs, moveLimit, playStartMs, stepBpm, firstBeatLimits, firstBeatSteps, firstBeatAt, KEY_READOUT_MS, sectionOffset, clampMoveSteps } from './waveform-geometry';
+import { columns, xOf, loopMarks, fineMs, sectionMarks, labelFits, dragSteps, offsetSteps, moveRefMs, moveLimit, playStartMs, stepBpm, firstBeatLimits, firstBeatSteps, firstBeatAt, KEY_READOUT_MS, sectionOffset, clampMoveSteps, markSlots } from './waveform-geometry';
 
 describe('columns', () => {
   it('should handle empty peaks', () => {
@@ -214,5 +214,41 @@ describe('section offset helpers', () => {
 
   it('KEY_READOUT_MS is 1500', () => {
     expect(KEY_READOUT_MS).toBe(1500);
+  });
+});
+
+describe('markSlots', () => {
+  const size = 24;
+  const width = 1000;
+  it('should handle empty xs', () => {
+    expect(markSlots([], size, width)).toEqual([]);
+  });
+  it('should centre a single slot', () => {
+    expect(markSlots([100], size, width)).toEqual([88]);
+  });
+  it('should keep non-overlapping slots as they are', () => {
+    expect(markSlots([100, 200], size, width)).toEqual([88, 188]);
+  });
+  it('should push overlapping slots right in sorted order', () => {
+    expect(markSlots([100, 103], size, width)).toEqual([88, 112]);
+  });
+  it('should return left edges in the order of xs', () => {
+    expect(markSlots([103, 100], size, width)).toEqual([112, 88]);
+  });
+  it('should order equal xs by index', () => {
+    expect(markSlots([100, 100], size, width)).toEqual([88, 112]);
+  });
+  it('should clamp to the left edge', () => {
+    expect(markSlots([2], size, width)).toEqual([0]);
+    expect(markSlots([0, 0, 0], size, width)).toEqual([0, 24, 48]);
+  });
+  it('should clamp to the right edge', () => {
+    expect(markSlots([999], size, width)).toEqual([976]);
+    expect(markSlots([995, 999], size, width)).toEqual([952, 976]);
+  });
+  it('should not change the input array', () => {
+    const xs = [103, 100];
+    markSlots(xs, size, width);
+    expect(xs).toEqual([103, 100]);
   });
 });

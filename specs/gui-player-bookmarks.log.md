@@ -2,3 +2,4 @@ base: 4365102
 architect | plan, approved by the owner 2026-12-30 | architect | done
 task 1 | bookmarks in the player state | implementer (sonnet) | done
 task 2 | session and command | implementer (sonnet) | done; at 50 % the sound cannot be compared sample by sample (the stretcher differs from run to run), so positions are compared there
+task 3 | markSlots | local (qwen4) | done; equal to a reference on 100000 random inputs
