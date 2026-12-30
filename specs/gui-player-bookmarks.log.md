@@ -6,3 +6,4 @@ task 3 | markSlots | local (qwen4) | done; equal to a reference on 100000 random
 task 4 | bookmarkBar | local (qwen4) | done; equal to a reference on 200000 random inputs (two runs worked on it at once by mistake)
 task 5 | bookmarkKey and the ? list | local (qwen4) | done; the orchestrator adapted the count of keys in PlayerView.test.ts
 task 6 | state, keys and messages in the frontend | implementer (sonnet) | done
+task 10 | docs/ui.md | local (qwen4) | done

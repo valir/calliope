@@ -498,11 +498,14 @@
   | D | synced tab: the bar at the cursor starts here |
   | U | synced tab: undo the last point |
   | F | synced tab: follow the music |
+  | 1 ... 9, 0 | go to the bookmark |
+  | Ctrl + digit | set or move the bookmark to what is heard |
+  | Ctrl + Shift + digit | delete the bookmark |
   | H | hide all / show all |
   | `?` | the list of keys |
 
   Matched by the character, not the key's position: AltGr works for `[` and `]`, and Shift is ignored for
-  punctuation. Letters work with Caps Lock. Only zoom and paging repeat while held. Nothing acts with Ctrl, Alt or
+  punctuation. Letters work with Caps Lock. Only zoom and paging repeat while held. Apart from the bookmarks nothing acts with Ctrl, Alt or
   Meta. A key does nothing where its button is disabled.
   - **Who keeps which key.** A focused control keeps only the keys it uses; the rest go to the Player.
 
@@ -578,3 +581,10 @@
   neighbouring points are matched again. For an exact one, pause, move the position (mouse wheel over the time box,
   100 ms a notch, 10 ms with Shift; the panels must be shown, "Hide all" takes the box off the screen) and press `D`
   or Shift + click.
+- (gui-player-bookmarks) **Bookmarks**, ten per track. Digits are matched by the key's position, so they work in every layout; the numeric
+  keypad has none. On a French keyboard 6 needs Shift, because `-` zooms the tab. On the waveform: violet triangles (`#a78bfa` dark,
+  `#7c3aed` light) at the top, 24 px, the tip at the exact place; close ones lean so that every number can be read and clicked. Click
+  jumps, drag moves, the right button offers "Delete bookmark N". The triangle wins over a section bar under it; below it the bar can be
+  dragged as before. On the synced tab: the number in a violet box above the bar, under the drawing. With everything hidden the header
+  row says for 3 s what was set, moved or deleted. A bookmark is a moment of the recording and goes to the nearest beat; when the tempo
+  is changed it takes the nearest new beat.
