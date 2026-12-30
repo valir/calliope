@@ -123,7 +123,7 @@ the GUI crate, `src/calliope-gui/`.
     Option<{root, track, name}>` (dialog and copy in one step, no revision needed); `set_player_hidden(hidden) -> Settings`;
     tab sync (gui-tablature-sync plan §2.13, in `src/tab_sync_ipc.rs`): `get_tab_sync(id, name) -> SyncState{view, note, running}`,
     `start_tab_sync(id, name, events, keep, progress)`, `cancel_tab_sync()`, `set_tab_point(id, name, events, bar, ms|null, progress)`; the results
-    come over the `progress` channel (`{phase: progress, fraction} | {phase: done, view} | {phase: failed, message} |
+    come over the `progress` channel (`{phase: progress, fraction} | {phase: done, view, dropped} | {phase: failed, message} |
     {phase: cancelled}`; reading is 0 to 45 %, matching to 95 %). `name` is the tab file. `events` is `TabEvents{bars:
     [start tick, end tick, drawn bar][] (played order, 960 ticks per quarter), tempo: [tick, BPM][], lanes: {index, program,
     drums}[], notes: [tick, length, key, lane][]}`, untrusted: refused without bars or with over 5,000, over 100,000 notes,

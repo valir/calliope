@@ -2474,9 +2474,14 @@ impl PlayerManager {
         position_ms: u64,
         now: Instant,
     ) -> Result<PlayerTransport, String> {
+        let frames = self.session(id)?.frames_of(position_ms);
+        self.seek_to(id, frames, now)
+    }
+
+    fn seek_to(&mut self, id: &str, frames: u64, now: Instant) -> Result<PlayerTransport, String> {
         let sink = self.sink.clone();
         let s = self.session(id)?;
-        let f = s.set_pos(s.frames_of(position_ms));
+        let f = s.set_pos(frames);
         s.transport.seek(now);
         s.send(Cmd::Seek(f));
         s.mark_dirty(now);
@@ -2491,8 +2496,10 @@ impl PlayerManager {
         now: Instant,
     ) -> Result<PlayerTransport, String> {
         let s = self.session(id)?;
-        let cur = s.ms_of(s.pos()) as i64;
-        self.seek(id, cur.saturating_add(delta_ms).max(0) as u64, now)
+        // In frames: by way of whole milliseconds a step of 10 ms would be 9 or 11.
+        let delta = delta_ms.saturating_mul(i64::from(s.pcm.rate)) / 1000;
+        let frames = (s.pos() as i64).saturating_add(delta).max(0) as u64;
+        self.seek_to(id, frames, now)
     }
 
     /// Rew/FF: an instant jump (no scrub silence), clamped.

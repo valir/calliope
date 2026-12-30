@@ -51,9 +51,11 @@
   }
   function onwheel(e: WheelEvent): void {
     e.preventDefault();
-    if (!active || e.deltaY === 0) return;
+    // With Shift some webviews report the wheel as `deltaX`.
+    const delta = e.deltaY || (e.shiftKey ? e.deltaX : 0);
+    if (!active || delta === 0) return;
     revert();
-    onnudge(e.deltaY < 0 ? -100 : 100);
+    onnudge(Math.sign(delta) * (e.shiftKey ? 10 : 100));
   }
 </script>
 

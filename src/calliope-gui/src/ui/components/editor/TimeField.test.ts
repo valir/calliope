@@ -88,6 +88,23 @@ describe('TimeField', () => {
     expect(nudges().at(-1)?.[1].delta).toBe(100);
   });
 
+  it.each([
+    [{ deltaY: -100 }, -10],
+    [{ deltaY: 53 }, 10],
+    [{ deltaX: -100 }, -10],
+    [{ deltaX: 53 }, 10],
+  ])('with Shift the wheel %o nudges %i', async (wheel, delta) => {
+    field().dispatchEvent(new WheelEvent('wheel', { ...wheel, shiftKey: true, cancelable: true, bubbles: true }));
+    await flush();
+    expect(nudges().map((c) => c[1].delta)).toEqual([delta]);
+  });
+
+  it('a sideways wheel without Shift does nothing', async () => {
+    field().dispatchEvent(new WheelEvent('wheel', { deltaX: 100, cancelable: true, bubbles: true }));
+    await flush();
+    expect(nudges()).toEqual([]);
+  });
+
   it('a transport event does not overwrite unsaved text', async () => {
     await fireEvent.input(field(), { target: { value: '1:2' } });
     channel.onmessage({ kind: 'transport', id: stemTrack.id, ...idle, position_ms: 9000 });

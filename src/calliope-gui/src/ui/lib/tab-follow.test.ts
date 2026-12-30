@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { missingPassOf, nearestBar, passOf, placeAt } from './tab-follow';
+import { missingPassOf, nearestBar, passOf, placeAt, pointPassOf } from './tab-follow';
 
 // Drawn bars 0 1 2, then 1 2 again, then 3; the second pass of bar 2 is not in the recording.
 const bars = [1000, 3000, 5000, 7000, null, 9000];
@@ -57,6 +57,27 @@ describe('missingPassOf', () => {
     expect(missingPassOf([null, 2000, null], [0, 1, 0], 0, 1900)).toBe(0);
     expect(missingPassOf([null, 2000, null], [0, 1, 0], 0, 2100)).toBe(0);
     expect(missingPassOf([null, 2000, 8000, null], [0, 1, 2, 0], 0, 7000)).toBe(3);
+  });
+});
+
+describe('pointPassOf', () => {
+  // Drawn bar 0 is played at 1000 and once more between 7000 and 9000, without a time.
+  const times = [1000, 3000, 7000, null, 9000];
+  const bars = [0, 1, 2, 0, 3];
+  it.each([
+    [900, 0],
+    [2000, 0],
+    [4000, 0],
+    [4001, 3],
+    [6500, 3],
+    [8000, 3],
+    [20000, 3],
+  ])('at %i ms is %i', (ms, want) => expect(pointPassOf(times, bars, 0, ms)).toBe(want));
+  it('has the timed pass on a tie, the only kind there is, or none', () => {
+    expect(pointPassOf([1000, null, 5000], [0, 0, 1], 0, 1000)).toBe(0);
+    expect(pointPassOf([1000, 3000], [0, 0], 0, 2900)).toBe(1);
+    expect(pointPassOf([1000, null], [0, 1], 1, 0)).toBe(1);
+    expect(pointPassOf([1000], [0], 5, 0)).toBe(-1);
   });
 });
 

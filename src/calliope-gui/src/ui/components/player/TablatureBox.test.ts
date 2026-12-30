@@ -638,7 +638,7 @@ describe('sync', () => {
   async function synced(more: Partial<SyncView> = {}) {
     const t = await ready();
     await press('tab-sync');
-    await send({ phase: 'done', view: viewOf(more) });
+    await send({ phase: 'done', dropped: 0, view: viewOf(more) });
     return t;
   }
 
@@ -659,7 +659,7 @@ describe('sync', () => {
 
     const lane = tab.file!.defaultLane;
     const tick = tab.file!.events!.notes.find((n) => n[3] === lane)![0];
-    await send({ phase: 'done', view: viewOf({ key: -2, weak: true, doubtful: { '5': 'time', '6': 'hole' }, unheard: [[lane, tick]] }) });
+    await send({ phase: 'done', dropped: 0, view: viewOf({ key: -2, weak: true, doubtful: { '5': 'time', '6': 'hole' }, unheard: [[lane, tick]] }) });
     expect(state()).toBe('synced');
     expect(button().textContent?.trim()).toBe('Sync');
     expect(message()).toBe(
@@ -724,7 +724,7 @@ describe('sync', () => {
     await opened('solo.gp');
     const view: SyncView = { ...viewOf(), bars: Array.from({ length: 32 }, (_, i) => i * 1000) };
     syncs[`${one.id}/sync.gp`] = { view };
-    await send({ phase: 'done', view });
+    await send({ phase: 'done', dropped: 0, view });
     await waitFor(() => expect(button().disabled).toBe(false));
     expect(state()).toBe('sync');
     expect(testid('sync-message')).toBeNull();
@@ -745,7 +745,7 @@ describe('sync', () => {
     await ready();
     const repeated = tab.file!.events!.bars.findIndex((b, i, all) => all.findIndex((o) => o[2] === b[2]) < i);
     await press('tab-sync');
-    await send({ phase: 'done', view: viewOf({ points: { '0': 42310, [repeated]: 171020 }, key: 1 }) });
+    await send({ phase: 'done', dropped: 0, view: viewOf({ points: { '0': 42310, [repeated]: 171020 }, key: 1 }) });
     await press('tab-sync');
     const panel = await screen.findByTestId('sync-panel');
     expect(testid('sync-message')).toBeNull();
@@ -755,10 +755,11 @@ describe('sync', () => {
     expect(panel.textContent).toContain('bar 1 \u00a00:42.310');
     expect(panel.textContent).toContain(`bar ${drawn} (2nd time) \u00a02:51.020`);
     expect(panel.textContent).toContain('D: the bar at the cursor starts here. Shift + click: that bar. U: undo.');
+    expect(panel.textContent).toContain('For an exact point, pause and turn the mouse wheel over the time, with Shift for 0.01 s.');
 
     await click(`Remove the point at bar ${drawn} (2nd time)`);
     expect(of('set_tab_point').at(-1)).toMatchObject({ bar: repeated, ms: null, name: 'sync.gp' });
-    await send({ phase: 'done', view: viewOf({ points: { '0': 42310 } }) });
+    await send({ phase: 'done', dropped: 0, view: viewOf({ points: { '0': 42310 } }) });
     expect(testid('sync-message')).toBeNull();
     expect(tabSync.history).toEqual([{ bar: repeated, ms: 171020 }]);
 
@@ -776,7 +777,7 @@ describe('sync', () => {
       await again();
       await click(answer);
       expect(of('start_tab_sync').at(-1)!.keep).toBe(keep);
-      await send({ phase: 'done', view: viewOf({ points: { '0': 42310 } }) });
+      await send({ phase: 'done', dropped: 0, view: viewOf({ points: { '0': 42310 } }) });
     }
   });
 
@@ -1182,6 +1183,21 @@ describe('the synced tab', () => {
       expect(of('set_tab_point').at(-1)).toMatchObject({ bar: pass, ms: start(pass) + 30 });
     }
     expect(of('player_jump')).toEqual([]);
+  });
+
+  it('shows the red of a pass without a time beside the pass with one, and says so', async () => {
+    await open();
+    const { first, second } = repeat();
+    await sync({ bars: viewOf().bars.map((ms, i) => (i === second ? null : ms)), doubtful: { [second]: 'missing' } });
+    ui.theme = 'dark';
+    await sleep(0);
+    tab.topBar = drawnOf(first);
+    await sleep(0);
+    await at(start(first));
+    expect(rowElement(rowOfPass(first)).querySelectorAll('text[fill="#FF5C5C" i]').length).toBeGreaterThan(0);
+    expect((await onBar(first, {}, 'mouseMove')).title).toBe(
+      'One of its repeats is not in the recording. Click: play from here. Shift + click: this bar starts here.',
+    );
   });
 
   it('shows the red of the pass being played, else of the one a click would go to', async () => {

@@ -210,7 +210,7 @@ fn point(env: &Env, sync: &TabSyncState, bar: u32, ms: Option<u32>) -> Vec<SyncE
 
 fn done(all: &[SyncEvent]) -> SyncView {
     match all.last() {
-        Some(SyncEvent::Done { view }) => view.clone(),
+        Some(SyncEvent::Done { view, .. }) => view.clone(),
         other => panic!("not done: {other:?}"),
     }
 }
@@ -564,4 +564,530 @@ fn shutdown_stops_the_job() {
     assert_eq!(receive.try_iter().last(), Some(SyncEvent::Cancelled));
     assert_eq!(env.saved(), None);
     assert!(env.sync.shutdown(SHUTDOWN_WAIT)); // again, without a job
+}
+
+// --- QA: odd recordings, odd tabs, a damaged store, changes while it runs ----------------------
+
+const PANIC: &str = "The sync failed unexpectedly.";
+
+/// A mono 16 bit WAV of `samples` at `rate`.
+fn wav(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let size = samples.len() as u32 * 2;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + size).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    for v in [16u32, 0x0001_0001, rate, rate * 2, 0x0010_0002] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend(b"data");
+    out.extend(size.to_le_bytes());
+    out.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    out
+}
+
+/// What the job ends with: a sync or a text for the user, never a crash.
+fn ends(all: &[SyncEvent], what: &str) -> Result<SyncView, String> {
+    match all.last() {
+        Some(SyncEvent::Done { view, .. }) => Ok(view.clone()),
+        Some(SyncEvent::Failed { message }) => {
+            assert_ne!(message, PANIC, "{what}");
+            assert!(!message.is_empty(), "{what}");
+            Err(message.clone())
+        }
+        other => panic!("{what}: {other:?}"),
+    }
+}
+
+fn audio_only(bytes: &[u8]) -> Arc<Env> {
+    let env = Env::with(json!({
+        "schema_version": 2, "id": ID, "type": "backing", "title": "Title",
+        "audio": "audio.wav", "tablatures": [TAB]
+    }));
+    fs::write(env.dir().join("audio.wav"), bytes).unwrap();
+    env
+}
+
+fn stem_track(stems: &[(&str, Vec<u8>)]) -> Arc<Env> {
+    let listed: Vec<Value> = stems
+        .iter()
+        .map(|(n, _)| json!({"name": n, "file": format!("stems/{n}.flac")}))
+        .collect();
+    let env = Env::with(json!({
+        "schema_version": 2, "id": ID, "type": "stem", "title": "Title",
+        "stems": listed, "tablatures": [TAB]
+    }));
+    for (n, bytes) in stems {
+        fs::write(env.dir().join(format!("stems/{n}.flac")), bytes).unwrap();
+    }
+    env
+}
+
+#[test]
+fn silence_very_short_and_too_long_recordings_save_nothing() {
+    for (what, samples) in [
+        ("empty", vec![]),
+        ("one sample", vec![100i16]),
+        ("a tenth of a second", vec![1000i16; 800]),
+        ("silence", vec![0i16; 8000 * 60]),
+    ] {
+        let env = audio_only(&wav(8000, &samples));
+        let got = ends(&start(&env, &env.sync, false), what);
+        assert!(got.is_err(), "{what}: {got:?}");
+        assert_eq!(env.saved(), None, "{what}");
+        assert_eq!(env.sync.running(), None, "{what}");
+    }
+    let env = audio_only(&wav(8000, &vec![0i16; 8000 * (20 * 60 + 1)]));
+    assert_eq!(
+        ends(&start(&env, &env.sync, false), "20 minutes"),
+        Err("The recording is longer than 20 minutes.".to_string())
+    );
+    assert_eq!(env.saved(), None);
+
+    let quiet = flac(&vec![0.0; RATE as usize * 10]);
+    let env = stem_track(&[("guitar", quiet.clone()), ("drums", quiet)]);
+    let got = ends(&start(&env, &env.sync, false), "silent stems");
+    assert!(got.is_err(), "{got:?}");
+    assert_eq!(env.saved(), None);
+}
+
+#[test]
+fn a_track_with_only_some_stems() {
+    let of = |name: &str| {
+        let bytes = &played().stems.iter().find(|s| s.0 == name).unwrap().1;
+        (
+            if name == "guitar" { "guitar" } else { "bass" },
+            bytes.clone(),
+        )
+    };
+    for name in ["guitar", "bass"] {
+        let env = stem_track(&[of(name)]);
+        match ends(&start(&env, &env.sync, false), name) {
+            // Accepted: then it must be right, and say that there is little to go by.
+            Ok(view) => {
+                assert!(view.weak, "{name}");
+                let off = view
+                    .bars
+                    .iter()
+                    .zip(times(0))
+                    .filter(|(got, want)| got.is_none_or(|g| (i64::from(g) - want).abs() > 100))
+                    .count();
+                assert!(off <= BARS as usize / 4, "{name}: {off} bars off");
+            }
+            Err(message) => assert!(env.saved().is_none(), "{name}: {message}"),
+        }
+    }
+    // The tab has no voice: a stem of one cannot be compared with anything.
+    let env = stem_track(&[("vocals", played().stems[0].1.clone())]);
+    assert_eq!(
+        ends(&start(&env, &env.sync, false), "vocals only"),
+        Err("Nothing in this tab can be compared with the recording.".to_string())
+    );
+}
+
+#[test]
+fn odd_tabs_end_with_a_message_or_a_sync() {
+    let env = Env::stems();
+    let base = events();
+    let end = base.bars.last().unwrap()[1];
+
+    let mut one_bar = base.clone();
+    one_bar.bars.truncate(1);
+    one_bar.notes.retain(|n| n[0] < one_bar.bars[0][1]);
+    let mut tiny_bars = base.clone();
+    tiny_bars.bars = (0..5000).map(|i| [i, i + 1, i]).collect();
+    tiny_bars.notes = (0..5000).map(|i| [i, 1, 40, 0]).collect();
+    let mut no_notes = base.clone();
+    no_notes.notes.clear();
+    let mut four_times = base.clone();
+    for i in 1..4u32 {
+        four_times.bars.extend(
+            base.bars
+                .iter()
+                .map(|b| [b[0] + i * end, b[1] + i * end, b[2]]),
+        );
+        four_times.notes.extend(
+            base.notes
+                .iter()
+                .map(|n| [n[0] + i * end, n[1], n[2], n[3]]),
+        );
+    }
+    let mut fast = base.clone();
+    fast.tempo = vec![(0, 1000.0)];
+    let mut slow = base.clone();
+    slow.tempo = vec![(0, 10.0)];
+    slow.bars.truncate(8);
+    slow.notes.retain(|n| n[0] < slow.bars[7][1]);
+    let mut huge_drawn = base.clone();
+    for b in &mut huge_drawn.bars {
+        b[2] = u32::MAX;
+    }
+
+    for (what, tab) in [
+        ("one bar", one_bar),
+        ("tiny bars", tiny_bars),
+        ("no notes", no_notes),
+        ("four times as long as the song", four_times),
+        ("1000 BPM", fast),
+        ("10 BPM", slow),
+        ("huge bar numbers", huge_drawn),
+    ] {
+        fs::write(env.dir().join("tablature.json"), r#"{"schema_version":1}"#).unwrap();
+        let all = run(
+            |sink| do_start_tab_sync(&env.repo, &env.sync, ID, TAB, &tab, false, sink),
+            |_| {},
+        );
+        let got = ends(&all, what);
+        eprintln!(
+            "{what}: {:?}",
+            got.as_ref()
+                .map(|v| (v.bars.len(), v.bars.iter().flatten().count()))
+        );
+        if let Ok(view) = got {
+            assert_eq!(view.bars.len(), tab.bars.len(), "{what}");
+            assert_eq!(env.get(&env.sync).view, Some(view), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_damaged_or_hostile_stored_sync_never_breaks_the_commands() {
+    let env = Env::stems();
+    done(&start(&env, &env.sync, false));
+    let good: Value = serde_json::from_slice(&env.saved().unwrap()).unwrap();
+    let max = 1_800_000u64;
+    let hostile = [
+        json!(null),
+        json!(-1),
+        json!(0),
+        json!(1e308),
+        json!(u64::MAX),
+        json!("NaN"),
+        json!([]),
+        json!({}),
+        json!([max, 0]),
+        json!(vec![Value::Null; 32]),
+        json!(vec![0; 32]),
+        json!(vec![max; 32]),
+        json!({"0": 0}),
+        json!({"31": max}),
+        json!({"0": max, "1": 0}),
+        json!({"4294967295": 1}),
+        json!({"0": "missing"}),
+        json!([[4294967295u64, 4294967295u64]]),
+        json!(12),
+        json!(-12),
+        json!(10.0),
+        json!(0.1),
+    ];
+    let keys: Vec<String> = good["tabs"][TAB]["sync"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    let (mut shown, mut dropped) = (0, 0);
+    let mut used: Vec<(String, Value)> = Vec::new();
+    for key in &keys {
+        for value in &hostile {
+            let mut file = good.clone();
+            file["tabs"][TAB]["sync"][key] = value.clone();
+            fs::write(env.dir().join("tablature.json"), file.to_string()).unwrap();
+            match env.get(&env.sync).view {
+                Some(view) => {
+                    shown += 1;
+                    assert!(view.bars.len() <= 5000, "{key}={value}");
+                    used.push((key.clone(), value.clone()));
+                }
+                None => dropped += 1,
+            }
+        }
+    }
+    assert!(shown > 0 && dropped > 0);
+    // Every one that is taken for a sync is then corrected by hand.
+    for (key, value) in used {
+        let mut file = good.clone();
+        file["tabs"][TAB]["sync"][&key] = value.clone();
+        fs::write(env.dir().join("tablature.json"), file.to_string()).unwrap();
+        let what = format!("{key}={value}");
+        let sync = new_state(&env.repo);
+        let tried = run_if_started(|sink| {
+            do_set_tab_point(&env.repo, &sync, ID, TAB, &events(), 16, Some(30_000), sink)
+        });
+        if let Some(all) = tried {
+            let _ = ends(&all, &what);
+        }
+    }
+    // Text that is no JSON, and a tab entry that is no object.
+    for text in [
+        "",
+        "{",
+        "[]",
+        r#"{"schema_version":1,"tabs":{"song.gp":7}}"#,
+    ] {
+        fs::write(env.dir().join("tablature.json"), text).unwrap();
+        assert_eq!(env.get(&env.sync).view, None, "{text}");
+        done(&start(&env, &env.sync, true));
+    }
+}
+
+/// As `run`; `None` when the job was refused at once.
+fn run_if_started(start: impl FnOnce(Sink) -> Result<(), String>) -> Option<Vec<SyncEvent>> {
+    let (send, receive) = mpsc::channel();
+    let send = Mutex::new(send);
+    start(Arc::new(move |event| {
+        let _ = send.lock().unwrap().send(event);
+    }))
+    .ok()?;
+    let mut all = Vec::new();
+    loop {
+        let event = receive
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the job did not end");
+        let last = !matches!(event, SyncEvent::Progress { .. });
+        all.push(event);
+        if last {
+            return Some(all);
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_point_and_library_changes_while_a_job_runs() {
+    let env = Env::stems();
+    done(&start(&env, &env.sync, false));
+    let before = env.saved();
+
+    let state = Arc::new(new_state(&env.repo));
+    let cancel = state.clone();
+    let all = run(
+        |sink| {
+            do_set_tab_point(
+                &env.repo,
+                &state,
+                ID,
+                TAB,
+                &events(),
+                10,
+                Some(20_000),
+                sink,
+            )
+        },
+        move |_| cancel.cancel(),
+    );
+    assert_eq!(all.last(), Some(&SyncEvent::Cancelled));
+    assert_eq!(env.saved(), before);
+
+    // A new title and another lane and zoom while it runs: saved, and both kept.
+    let during = env.clone();
+    let all = run(
+        |sink| do_start_tab_sync(&env.repo, &env.sync, ID, TAB, &events(), false, sink),
+        move |f| {
+            if f == 0.0 {
+                let path = during.dir().join("track.json");
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(&path, text.replace("\"Title\"", "\"Renamed\"")).unwrap();
+                fs::write(
+                    during.dir().join("tablature.json"),
+                    r#"{"schema_version":1,"zoom":150,"tabs":{"song.gp":{"lane":3}}}"#,
+                )
+                .unwrap();
+            }
+        },
+    );
+    done(&all);
+    let file: Value = serde_json::from_slice(&env.saved().unwrap()).unwrap();
+    assert_eq!(file["zoom"], 150);
+    assert_eq!(file["tabs"][TAB]["lane"], 3);
+    assert!(file["tabs"][TAB]["sync"].is_object());
+
+    // The tab is taken off the track while a point is set, or during a sync.
+    fs::write(env.dir().join("tablature.json"), before.unwrap()).unwrap();
+    let kept = env.saved();
+    let listed = fs::read_to_string(env.dir().join("track.json")).unwrap();
+    for point_job in [true, false] {
+        let during = env.clone();
+        let remove = move |f: f64| {
+            if f >= 0.45 {
+                let path = during.dir().join("track.json");
+                let mut track: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                track["tablatures"] = json!([]);
+                fs::write(path, track.to_string()).unwrap();
+            }
+        };
+        let all = run(
+            |sink| match point_job {
+                true => do_set_tab_point(
+                    &env.repo,
+                    &env.sync,
+                    ID,
+                    TAB,
+                    &events(),
+                    10,
+                    Some(20_000),
+                    sink,
+                ),
+                false => do_start_tab_sync(&env.repo, &env.sync, ID, TAB, &events(), false, sink),
+            },
+            remove,
+        );
+        assert_eq!(failed(&all), CHANGED_MESSAGE, "point={point_job}");
+        assert_eq!(env.saved(), kept);
+        fs::write(env.dir().join("track.json"), &listed).unwrap();
+    }
+}
+
+#[test]
+fn two_tabs_of_one_track_keep_their_own_sync() {
+    let env = Env::stems();
+    let mut track: Value =
+        serde_json::from_slice(&fs::read(env.dir().join("track.json")).unwrap()).unwrap();
+    track["tablatures"] = json!([TAB, "other.gp"]);
+    fs::write(env.dir().join("track.json"), track.to_string()).unwrap();
+    fs::write(env.dir().join("other.gp"), b"our other tab").unwrap();
+    let other = |sync: &TabSyncState| {
+        do_get_tab_sync(&env.repo, sync, ID, "other.gp")
+            .unwrap()
+            .view
+    };
+
+    let first = done(&start(&env, &env.sync, false));
+    assert_eq!(other(&env.sync), None);
+    done(&run(
+        |sink| do_start_tab_sync(&env.repo, &env.sync, ID, "other.gp", &events(), false, sink),
+        |_| {},
+    ));
+    let at = times(0)[10] as u32 + 200;
+    done(&run(
+        |sink| {
+            do_set_tab_point(
+                &env.repo,
+                &env.sync,
+                ID,
+                "other.gp",
+                &events(),
+                10,
+                Some(at),
+                sink,
+            )
+        },
+        |_| {},
+    ));
+    assert_eq!(env.view(), first);
+    assert_eq!(other(&env.sync).unwrap().points.get(&10), Some(&at));
+
+    // One file is replaced: only its sync goes.
+    fs::write(env.dir().join("other.gp"), b"a newer file").unwrap();
+    assert_eq!(other(&env.sync), None);
+    assert_eq!(env.view(), first);
+}
+
+// --- points kept or dropped after a change of the recording ------------------------------------
+
+fn dropped(all: &[SyncEvent]) -> u32 {
+    match all.last() {
+        Some(SyncEvent::Done { dropped, .. }) => *dropped,
+        other => panic!("not done: {other:?}"),
+    }
+}
+
+/// The band with every sample a little quieter and `extra` samples of silence after it: the
+/// same recording extracted again.
+fn put_again(env: &Env, extra: usize) {
+    for (group, samples) in render(&events(), &clock(0, BARS), 0) {
+        let name = match group {
+            Group::Guitar => "guitar",
+            Group::Bass => "bass",
+            Group::Drums => "drums",
+            Group::Rest => "other",
+        };
+        let mut samples: Vec<f32> = samples.iter().map(|s| s * 0.9).collect();
+        samples.resize(samples.len() + extra, 0.0);
+        fs::write(env.dir().join(format!("stems/{name}.flac")), flac(&samples)).unwrap();
+    }
+}
+
+/// A synced stem track with points on bars 10 and 20.
+fn with_two_points() -> (Arc<Env>, SyncView) {
+    let env = Env::stems();
+    done(&start(&env, &env.sync, false));
+    done(&point(&env, &env.sync, 10, Some(times(0)[10] as u32 + 100)));
+    let view = done(&point(&env, &env.sync, 20, Some(times(0)[20] as u32 - 80)));
+    (env, view)
+}
+
+#[test]
+fn points_are_taken_over_from_the_same_recording_extracted_again() {
+    let (env, before) = with_two_points();
+    put_again(&env, 0);
+    assert_eq!(
+        env.get(&env.sync).note.as_deref(),
+        Some(NOTE_RECORDING_CHANGED)
+    );
+    let all = start(&env, &env.sync, true);
+    assert_eq!(done(&all).points, before.points);
+    assert_eq!(done(&all).bars[10], before.bars[10]);
+    assert_eq!(dropped(&all), 0);
+    assert_eq!(serde_json::to_value(all.last()).unwrap()["dropped"], 0);
+    assert_eq!(env.view(), done(&all));
+}
+
+#[test]
+fn points_of_a_recording_of_another_length_are_counted_as_dropped() {
+    for (keep, want) in [(true, 2), (false, 0)] {
+        let (env, _) = with_two_points();
+        put_again(&env, 1);
+        let all = start(&env, &env.sync, keep);
+        assert!(done(&all).points.is_empty(), "keep={keep}");
+        assert_eq!(dropped(&all), want, "keep={keep}");
+    }
+}
+
+#[test]
+fn a_taken_over_point_that_is_refused_is_left_out() {
+    let (env, before) = with_two_points();
+    let mut file: Value = serde_json::from_slice(&env.saved().unwrap()).unwrap();
+    // Bar 11 a millisecond after bar 10: no room for a bar between them.
+    let first = before.points[&10];
+    file["tabs"][TAB]["sync"]["points"] =
+        json!({"10": first, "11": first + 1, "20": before.points[&20]});
+    fs::write(env.dir().join("tablature.json"), file.to_string()).unwrap();
+    put_again(&env, 0);
+    let all = start(&env, &env.sync, true);
+    assert_eq!(done(&all).points, before.points);
+    assert_eq!(dropped(&all), 1);
+}
+
+#[test]
+fn points_of_the_full_audio_are_not_taken_over_to_stems() {
+    let env = Env::with(json!({
+        "schema_version": 2, "id": ID, "type": "backing", "title": "Title",
+        "audio": "audio.flac", "tablatures": [TAB]
+    }));
+    let parts = render(&events(), &clock(0, BARS), 0);
+    let mut sum = vec![0.0f32; parts[0].1.len()];
+    for (_, samples) in &parts {
+        for (a, b) in sum.iter_mut().zip(samples) {
+            *a += b * 0.5;
+        }
+    }
+    fs::write(env.dir().join("audio.flac"), flac(&sum)).unwrap();
+    done(&start(&env, &env.sync, false));
+    done(&point(&env, &env.sync, 10, Some(times(0)[10] as u32 + 100)));
+    // The stems arrive and the audio is written again with the same length.
+    let stems: Vec<Value> = played()
+        .stems
+        .iter()
+        .map(|(n, _)| json!({"name": n, "file": format!("stems/{n}.flac")}))
+        .collect();
+    let track = json!({
+        "schema_version": 2, "id": ID, "type": "stem", "title": "Title",
+        "stems": stems, "audio": "audio.flac", "tablatures": [TAB]
+    });
+    fs::write(env.dir().join("track.json"), track.to_string()).unwrap();
+    env.put(played());
+    sum[0] += 0.5;
+    fs::write(env.dir().join("audio.flac"), flac(&sum)).unwrap();
+    let all = start(&env, &env.sync, true);
+    assert!(done(&all).points.is_empty());
+    assert_eq!(dropped(&all), 1);
 }

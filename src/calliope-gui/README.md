@@ -225,8 +225,9 @@ long as the tab and those audio files are unchanged. A tab that does not fit the
   that; `F`, "Follow", a click on a bar or the next Play starts it again.
 * A click on a bar plays from there (in a repeat: the pass nearest to the present position).
 * If a bar is off, say where it starts: `D` for the bar line at the cursor, Shift + click for that bar, `U` to undo.
-  The bars around it are matched again. For an exact point, pause and move the position with the mouse wheel over the
-  time box first.
+  The bars around it are matched again. For an exact point, pause and turn the mouse wheel over the time, with Shift
+  for 0.01 s. When the recording has changed, "Sync tab" keeps the points if its files are still as long, and else
+  says how many it dropped.
 * Red notes mean "look here": the pitch is not heard, or the bar may be out of time or is not in the recording. **No
   red does not mean right**; most wrong bars are not marked, a riff one repeat off cannot be seen at all.
 * Tabs with one guitar only and no drums are much less exact ("Few instruments to compare: check it by ear.").

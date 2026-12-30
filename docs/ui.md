@@ -539,17 +539,21 @@
   when the panel is opened). Errors there include "This tab does not fit the recording. Nothing was saved.",
   "Nothing in this tab can be compared with the recording.", "The track was changed meanwhile. Sync again.", "The
   recording is longer than 20 minutes." and "Bar 17 cannot start here: bar 12 is set to 0:42.3."; a stored sync
-  that is not used says "The recording has changed. Sync again." or "This sync was made by a newer version."
+  that is not used says "The recording has changed. Sync again." or "This sync was made by a newer version." A sync
+  after a change of the recording keeps the points set by hand when the files are still FLAC of the same length;
+  else, or for a point that no longer fits, the result line adds "2 points set by hand were not kept: the recording
+  has changed." ("1 point set by hand was not kept: ...").
 - (gui-tablature-sync) **Panel** (26 rem popover under "Sync"): the result lines; "Set by hand:" with one line per
   point ("bar 96 (2nd time)  2:51.020") and a remove button (title "Remove this point"); "D: the bar at the cursor
-  starts here. Shift + click: that bar. U: undo."; "For an exact point, pause and turn the mouse wheel over the time first."; a switch
+  starts here. Shift + click: that bar. U: undo."; "For an exact point, pause and turn the mouse wheel over the time, with Shift for 0.01 s."; a switch
   "Follow the music"; and "Sync again". With points set by hand, "Sync again" asks ("2 points were set by hand."):
   Cancel (focused), "Remove them", "Keep the 2 points" ("Remove it", "Keep the point" for one).
 - (gui-tablature-sync) **Colours.** Red fret numbers (`#ff5c5c` dark, `#dc2626` light) mean "look here". One red for
   two things, told apart by the pointer's title over the bar: single chords of the shown lane whose pitch is not
   heard ("Not heard in the recording", guitar and bass lanes only), and all notes of a bar that may be at the wrong
   time, is followed by a part that is not in the tab, or is not in the recording ("May be out of time"; the last:
-  "This bar is not in the recording. Shift + click: it starts here."). **No red does not mean right**: a riff matched
+  "This bar is not in the recording. Shift + click: it starts here."; for a repeated bar with one pass not in the
+  recording, its notes are red too and the title says "One of its repeats is not in the recording."). **No red does not mean right**: a riff matched
   one repeat early or late sounds the same, a single wrong note among right ones is usually missed, and in tests with
   altered tabs only a fifth of the bars that came out wrong were marked. In a repeat a bar shows the colours of the
   pass being played, else of the pass a click would go to. Dead notes are red only with their whole bar. Bar numbers
@@ -564,7 +568,10 @@
   click on a bar, a new sync or the next Play follows again. Paused, one can always look around.
 - (gui-tablature-sync) **Clicks** on a synced tab (none before): a bar plays from its start, in a repeat the pass
   nearest to the present position; a bar that is not in the recording does nothing. **Shift + click** sets "this bar
-  starts here" at what is heard, and `D` does it for the bar line nearest to the cursor. `U` takes back the last
+  starts here" at what is heard, and `D` does it for the bar line nearest to the cursor; without a cursor (before the
+  first bar, after the end) `D` does nothing, Shift + click still works. In a repeat with a time for one pass only,
+  Shift + click takes the other when what is heard is nearer to where that one belongs. `U` takes back the last
   change of a point made since the tab was opened or last synced. A point is exact; the bars between its
   neighbouring points are matched again. For an exact one, pause, move the position (mouse wheel over the time box,
-  100 ms a notch) and press `D` or Shift + click.
+  100 ms a notch, 10 ms with Shift; the panels must be shown, "Hide all" takes the box off the screen) and press `D`
+  or Shift + click.

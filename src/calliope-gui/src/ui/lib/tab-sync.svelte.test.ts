@@ -10,7 +10,7 @@ import { openTab, type TabFile } from './tab-sheet';
 import { resetTab, tab } from './tab-state.svelte';
 import { pl, resetPlayer, transportClock } from './player-state.svelte';
 import {
-  heardMs, loadSync, resetTabSync, setPoint, startSync, syncMessage, syncView, tabSync, undoPoint,
+  heardMs, loadSync, resetTabSync, setPoint, setPointHere, startSync, syncMessage, syncView, tabSync, undoPoint,
 } from './tab-sync.svelte';
 
 const [base] = PLAYER_FIXTURE_TRACKS;
@@ -56,7 +56,7 @@ describe('points', () => {
   it('are undone one by one, back to what the tab had when it was opened', async () => {
     await loadSync();
     const done = async (p: Record<string, number>) => {
-      job({ phase: 'done', view: view({ points: p }) });
+      job({ phase: 'done', view: view({ points: p }), dropped: 0 });
       await sleep();
     };
     await setPoint(3, 7100.6);
@@ -93,6 +93,78 @@ describe('points', () => {
   });
 });
 
+describe('points that a new sync did not keep', () => {
+  it.each([
+    [0, ''],
+    [1, ' 1 point set by hand was not kept: the recording has changed.'],
+    [2, ' 2 points set by hand were not kept: the recording has changed.'],
+  ])('%i are told with the result', async (dropped, more) => {
+    answer = () => stored(null);
+    await loadSync();
+    await startSync();
+    job({ phase: 'done', view: view(), dropped });
+    await sleep();
+    expect(syncMessage()?.text).toBe(`Synced: 32 bars. In this lane no bar has red notes.${more}`);
+  });
+});
+
+describe('another sync is running', () => {
+  const busy = { text: 'Another sync is running.', error: true };
+
+  it.each(['done', 'cancelled'] as const)('goes when the job ends with %s', async (phase) => {
+    await loadSync();
+    await setPoint(3, 7100);
+    await setPoint(5, 11000);
+    expect(syncMessage()).toEqual(busy);
+    job(phase === 'done' ? { phase, view: view(), dropped: 0 } : { phase });
+    await sleep();
+    expect(syncMessage()).toBeNull();
+  });
+
+  it('gives way to the failure of that job', async () => {
+    await loadSync();
+    await setPoint(3, 7100);
+    await setPoint(5, 11000);
+    job({ phase: 'failed', message: 'The track was changed meanwhile. Sync again.' });
+    await sleep();
+    expect(syncMessage()?.text).toBe('The track was changed meanwhile. Sync again.');
+  });
+
+  it('goes when a job without a channel has ended', async () => {
+    answer = () => ({ view: view(), note: null, running: { id: base.id, name: 'sync.gp', progress: 0.5 } });
+    await loadSync();
+    await setPoint(5, 11000);
+    expect(syncMessage()).toEqual(busy);
+    answer = () => stored(view());
+    await vi.waitFor(() => expect(tabSync.job).toBeNull(), { timeout: 2000 });
+    expect(syncMessage()).toBeNull();
+  });
+});
+
+describe('D', () => {
+  beforeEach(() => {
+    resetPlayer();
+    pl.status = 'active';
+    pl.trackId = base.id;
+  });
+  afterEach(() => resetPlayer());
+
+  it.each([
+    ['before the first bar', 999],
+    ['at the end', 64000],
+    ['after the end', 70000],
+  ])('does nothing %s, where there is no cursor', async (_, heard) => {
+    answer = () => stored(view({ bars: file.events!.bars.map((_, i) => 1000 + 1900 * i), end: 64000 }));
+    await loadSync();
+    pl.transport = { ...pl.transport, heard_ms: heard };
+    await setPointHere();
+    expect(points()).toEqual([]);
+    pl.transport = { ...pl.transport, heard_ms: 1000 };
+    await setPointHere();
+    expect(points()).toEqual([[0, 1000]]);
+  });
+});
+
 describe('late answers', () => {
   it('asks again when a job ended while the answer was on its way', async () => {
     answer = () => stored(null);
@@ -102,7 +174,7 @@ describe('late answers', () => {
     answer = () => new Promise<SyncState>((r) => (release = r));
     const loading = loadSync();
     await sleep();
-    job({ phase: 'done', view: view() });
+    job({ phase: 'done', view: view(), dropped: 0 });
     answer = () => stored(view());
     release({ view: null, note: null, running: { id: base.id, name: 'sync.gp', progress: 0.9 } });
     await loading;
@@ -116,7 +188,7 @@ describe('late answers', () => {
     await startSync();
     tab.file = { ...file, name: 'other.gp' };
     await loadSync();
-    job({ phase: 'done', view: view() });
+    job({ phase: 'done', view: view(), dropped: 0 });
     await sleep();
     expect(syncView()).toBeNull();
     expect(syncMessage()).toBeNull();

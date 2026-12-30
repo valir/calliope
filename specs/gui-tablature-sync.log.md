@@ -17,3 +17,6 @@ task 13 | cursor, rows, clicks, keys | implementer (sonnet) | done; a flaky test
 task 14 | on the real screen | implementer (sonnet) | done, gui_player_e2e 21 of 21; cursor 7 to 25 ms after the sound at 100 and 50 %, sync while playing without a gap, exit while syncing 0.1 s; fixed: the top row wrapped at 1280x800, Space after the Sync panel; Shift + click also places a bar without a time; the moving cursor costs 26 points of one core with software rendering
 task 15 | documentation | implementer (sonnet) | done; the panel's hint corrected (there are no nudge buttons, it is the wheel over the time)
 GUI suite | all tasks | orchestrator | 91 of 91 (before the hint's text was changed); headless suite: 1231 UI, 1782 Rust tests
+tester | round 1 | tester | requirements 1 to 9 PASS, 10 only by hand; 2 low defects; 6 tests added
+reviewer | round 1 | reviewer | CHANGES REQUIRED: 1 major (points lost after a change of the recording), 3 minor, 2 nits
+fix round 1 | points kept or counted after a change of the recording, Shift + click and red notes of a missing pass, 10 ms steps with Shift + wheel, a message that stayed, D without a cursor | implementer (sonnet) | done; `stretch::tests::tone_keeps_pitch` (not of this feature) failed once in the full run, 443.5 Hz with a limit of 443, and passed 40 times alone and in the repeated run

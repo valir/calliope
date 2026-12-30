@@ -211,7 +211,7 @@ export interface SyncState {
 }
 export type SyncEvent =
   | { phase: 'progress'; fraction: number }
-  | { phase: 'done'; view: SyncView }
+  | { phase: 'done'; view: SyncView; dropped: number }
   | { phase: 'failed'; message: string }
   | { phase: 'cancelled' };
 function syncChannel(onEvent: (e: SyncEvent) => void): Channel<SyncEvent> {

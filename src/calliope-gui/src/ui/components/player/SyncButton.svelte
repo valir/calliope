@@ -136,7 +136,7 @@
               </div>
             {/if}
             <p class="text-muted-foreground">D: the bar at the cursor starts here. Shift + click: that bar. U: undo.</p>
-            <p class="text-muted-foreground">For an exact point, pause and turn the mouse wheel over the time first.</p>
+            <p class="text-muted-foreground">For an exact point, pause and turn the mouse wheel over the time, with Shift for 0.01 s.</p>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class="flex items-center gap-2">
                 <Switch checked={tabSync.following} aria-label="Follow the music" onCheckedChange={(v) => (v ? follow('panel') : stopFollowing('panel'))} />

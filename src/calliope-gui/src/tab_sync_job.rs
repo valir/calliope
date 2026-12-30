@@ -51,9 +51,18 @@ const READERS: usize = 2;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "phase", rename_all = "lowercase")]
 pub enum SyncEvent {
-    Progress { fraction: f64 },
-    Done { view: SyncView },
-    Failed { message: String },
+    Progress {
+        fraction: f64,
+    },
+    /// `dropped`: points set by hand that a new sync could not keep, because the recording has
+    /// changed; else 0.
+    Done {
+        view: SyncView,
+        dropped: u32,
+    },
+    Failed {
+        message: String,
+    },
     Cancelled,
 }
 
@@ -142,6 +151,16 @@ struct Key {
 }
 
 type Cache = Arc<Mutex<Option<(Key, Arc<AudioFeatures>)>>>;
+
+/// The points set by hand that a new sync starts from.
+#[derive(Default)]
+struct Kept {
+    points: BTreeMap<u32, u32>,
+    /// They were set on another version of the recording: a refused one is left out.
+    taken_over: bool,
+    /// How many could not be taken over at all.
+    dropped: u32,
+}
 
 /// What the job does with the tab.
 #[derive(Debug, Clone, Copy)]
@@ -403,7 +422,7 @@ impl Work {
         let result = panic::catch_unwind(AssertUnwindSafe(|| self.work()))
             .unwrap_or_else(|_| Err(Stop::Failed(PANIC_MESSAGE.into())));
         let event = match result {
-            Ok(view) => SyncEvent::Done { view },
+            Ok((view, dropped)) => SyncEvent::Done { view, dropped },
             Err(Stop::Cancelled) => {
                 eprintln!("calliope: tabsync cancelled");
                 SyncEvent::Cancelled
@@ -441,13 +460,18 @@ impl Work {
         }
     }
 
+    /// The entry of this tab as it is on disk.
+    fn stored_sync(&self) -> SyncEntry {
+        let task = &self.task;
+        locked(&*self.repo_lock, || {
+            tablature_state::load(&task.dir).0.sync(&task.name)
+        })
+    }
+
     /// The sync of this tab as it is on disk, when it still counts.
     fn current_sync(&self) -> Result<StoredSync, String> {
         let task = &self.task;
-        let entry = locked(&*self.repo_lock, || {
-            tablature_state::load(&task.dir).0.sync(&task.name)
-        });
-        let sync = match entry {
+        let sync = match self.stored_sync() {
             SyncEntry::Stored(sync) => sync,
             SyncEntry::Newer => return Err(tab_sync_store::NOTE_NEWER_SYNC.into()),
             SyncEntry::None => return Err(NOT_SYNCED_MESSAGE.into()),
@@ -459,7 +483,48 @@ impl Work {
         }
     }
 
-    fn work(&self) -> Result<SyncView, Stop> {
+    /// The points to keep. After a change of the recording (the same tab) they are taken over
+    /// when the files the sync was made from are all still FLAC files of the same length, and
+    /// the track has not gone from its full audio to stems or back.
+    fn kept_points(&self) -> Kept {
+        let task = &self.task;
+        let SyncEntry::Stored(sync) = self.stored_sync() else {
+            return Kept::default();
+        };
+        let same_bars = sync.view.bars.len() == task.tab.bars().len();
+        match tab_sync_store::status(&task.dir, &task.name, &sync) {
+            Status::Current if same_bars => Kept {
+                points: sync.view.points,
+                ..Kept::default()
+            },
+            Status::RecordingChanged => {
+                let same_length = |old: &AudioId| {
+                    let now = tab_sync_store::audio_id(&task.dir, old.file());
+                    matches!(
+                        (old, now),
+                        (AudioId::Flac { frames: a, .. }, Ok(AudioId::Flac { frames: b, .. }))
+                            if *a == b && b > 0
+                    ) && old.file().starts_with("stems/") != task.sources.full_audio
+                };
+                if same_bars && sync.audio.iter().all(same_length) {
+                    Kept {
+                        points: sync.view.points,
+                        taken_over: true,
+                        dropped: 0,
+                    }
+                } else {
+                    Kept {
+                        dropped: sync.view.points.len() as u32,
+                        ..Kept::default()
+                    }
+                }
+            }
+            _ => Kept::default(),
+        }
+    }
+
+    /// The result and the number of points that were not kept.
+    fn work(&self) -> Result<(SyncView, u32), Stop> {
         let started = Instant::now();
         let task = &self.task;
         // The identities are taken before anything is read; they are compared again before saving.
@@ -469,8 +534,11 @@ impl Work {
         // Read before the work: what the job starts from.
         let before = match task.action {
             Action::Point { .. } => Some(self.current_sync()?),
-            Action::Sync { keep: true } => self.current_sync().ok(),
-            Action::Sync { keep: false } => None,
+            Action::Sync { .. } => None,
+        };
+        let kept = match task.action {
+            Action::Sync { keep: true } => self.kept_points(),
+            _ => Kept::default(),
         };
         eprintln!(
             "calliope: tabsync start id={} name={} notes={} bars={} stems={}",
@@ -486,10 +554,12 @@ impl Work {
         self.progress(READ_END);
         self.go_on()?;
 
+        let mut dropped = kept.dropped;
         let view = match task.action {
             Action::Sync { .. } => {
-                let points = before.map(|s| s.view.points).unwrap_or_default();
-                self.matched(&audio, &points)?
+                let (view, skipped) = self.matched(&audio, &kept)?;
+                dropped += skipped;
+                view
             }
             Action::Point { bar, ms: at } => {
                 // `before` is `Some` for a point.
@@ -518,14 +588,11 @@ impl Work {
                 view.unheard.len()
             );
         }
-        Ok(view)
+        Ok((view, dropped))
     }
 
-    fn matched(
-        &self,
-        audio: &AudioFeatures,
-        points: &BTreeMap<u32, u32>,
-    ) -> Result<SyncView, Stop> {
+    /// Also gives the number of taken-over points that were refused and left out.
+    fn matched(&self, audio: &AudioFeatures, kept: &Kept) -> Result<(SyncView, u32), Stop> {
         let report = |f: f64| self.progress(READ_END + (MATCH_END - READ_END) * f);
         let progress = Progress::new(&self.cancel, &report);
         let mut got = align(&self.task.tab, audio, &progress).map_err(|refusal| match refusal {
@@ -542,18 +609,24 @@ impl Work {
         // In the order of the bars, each stretch is matched once with both its ends.
         let quiet = |_| {};
         let progress = Progress::new(&self.cancel, &quiet);
-        for (&bar, &at) in points {
-            rematch(
+        let mut skipped = 0;
+        for (&bar, &at) in &kept.points {
+            // After an error `got` is unchanged.
+            let set = rematch(
                 &self.task.tab,
                 audio,
                 &mut got,
                 bar as usize,
                 Some(i64::from(at)),
                 &progress,
-            )
-            .map_err(|e| point_refused(&self.task.tab, e))?;
+            );
+            match set {
+                Ok(()) => {}
+                Err(e) if kept.taken_over && e != PointError::Cancelled => skipped += 1,
+                Err(e) => return Err(point_refused(&self.task.tab, e)),
+            }
         }
-        Ok(view_of(&got))
+        Ok((view_of(&got), skipped))
     }
 
     fn point(

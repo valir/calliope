@@ -6,7 +6,7 @@ import {
 } from './ipc';
 import { lib } from './library-state.svelte';
 import { jumpToBar, pl, transportClock } from './player-state.svelte';
-import { missingPassOf, nearestBar, passOf } from './tab-follow';
+import { nearestBar, passOf, placeAt, pointPassOf } from './tab-follow';
 import { redKeys, type TabFile } from './tab-sheet';
 import { shownLane, tab } from './tab-state.svelte';
 
@@ -41,8 +41,8 @@ class TabSync {
   /** What the backend holds for one tab. */
   loaded = $state.raw<{ key: string; view: SyncView | null; note: string | null } | null>(null);
   job = $state.raw<SyncJob | null>(null);
-  /** The outcome to tell in the header row; `error` null = the tab was synced. */
-  result = $state.raw<{ key: string; error: string | null } | null>(null);
+  /** The outcome to tell in the header row; `error` null = the tab was synced, `dropped` points not kept. */
+  result = $state.raw<{ key: string; error: string | null; dropped?: number } | null>(null);
   /** The tab follows the music. */
   following = $state(true);
   /** Counts up when the row of the cursor has to go to the top, also without another row. */
@@ -124,17 +124,28 @@ export function keyText(view: SyncView): string | null {
 
 export const WEAK_TEXT = 'Few instruments to compare: check it by ear.';
 
+function droppedText(n: number): string {
+  const points = n === 1 ? '1 point set by hand was' : `${n} points set by hand were`;
+  return `${points} not kept: the recording has changed.`;
+}
+
 export function syncMessage(): { text: string; error: boolean } | null {
   const result = tabSync.result;
   if (!result || result.key !== shownKey()) return null;
   if (result.error !== null) return { text: result.error, error: true };
   const view = syncView();
   if (!view) return null;
-  const text = [syncedText(view), keyText(view), view.weak ? WEAK_TEXT : null].filter(Boolean).join(' ');
+  const dropped = result.dropped ? droppedText(result.dropped) : null;
+  const text = [syncedText(view), keyText(view), view.weak ? WEAK_TEXT : null, dropped].filter(Boolean).join(' ');
   return { text, error: false };
 }
 
 export const dismissSyncMessage = (): void => void (tabSync.result = null);
+
+/** The job that was in the way has ended. */
+function dropBusy(): void {
+  if (tabSync.result?.error === BUSY) tabSync.result = null;
+}
 
 function hasAudio(): boolean {
   const track = lib.library?.tracks.find((t) => t.id === tab.trackId);
@@ -212,6 +223,7 @@ function adopt(running: SyncState['running']): void {
   clearTimeout(poll);
   if (!running) {
     tabSync.job = null;
+    dropBusy();
     return;
   }
   const key = `${running.id}/${running.name}`;
@@ -254,6 +266,7 @@ async function run(request: Request): Promise<void> {
     channel++;
     ended++;
     tabSync.job = null;
+    dropBusy();
   };
   const onEvent = (e: SyncEvent): void => {
     if (mine !== channel) return;
@@ -269,7 +282,7 @@ async function run(request: Request): Promise<void> {
       return;
     }
     if (e.phase !== 'done') return;
-    if (!point) tabSync.result = { key, error: null };
+    if (!point) tabSync.result = { key, error: null, dropped: e.dropped };
     // Another tab is on the screen: it asks again when this one comes back.
     if (shownKey() !== key) return;
     tabSync.loaded = { key, view: e.view, note: null };
@@ -395,16 +408,15 @@ export async function setPointAtBar(drawnBar: number): Promise<void> {
   const ms = heardMs();
   if (!view || ms === null) return;
   const drawn = drawnBars();
-  let pass = passOf(view.bars, drawn, drawnBar, ms);
-  if (pass < 0) pass = missingPassOf(view.bars, drawn, drawnBar, ms);
+  const pass = pointPassOf(view.bars, drawn, drawnBar, ms);
   if (pass >= 0) await setPoint(pass, ms);
 }
 
-/** `D`: the bar line nearest to the cursor starts where the sound is. */
+/** `D`: the bar line nearest to the cursor starts where the sound is. Without a cursor it does nothing. */
 export async function setPointHere(): Promise<void> {
   const view = syncView();
   const ms = heardMs();
-  if (!view || ms === null) return;
+  if (!view || ms === null || !placeAt(view.bars, view.end, view.holes, ms)) return;
   const bar = nearestBar(view.bars, ms);
   if (bar >= 0) await setPoint(bar, ms);
 }

@@ -45,25 +45,39 @@ export function passOf(bars: (number | null)[], drawn: number[], drawnBar: numbe
   return best;
 }
 
-/**
- * The pass of a drawn bar without a time whose neighbours' times (the nearest start before and after it) are
- * nearest to `ms`, earlier one on a tie; -1 when the bar has no such pass.
- */
-export function missingPassOf(bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number {
+/** The pass without a time whose neighbours' times are nearest to `ms`, and how far off they are. */
+function missing(bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): { pass: number; dist: number } {
   const timed = (start: number | null) => start !== null;
-  let best = -1;
-  let bestDist = Infinity;
+  let pass = -1;
+  let dist = Infinity;
   for (let i = 0; i < bars.length; i++) {
     if (drawn[i] !== drawnBar || bars[i] !== null) continue;
     const before = bars.slice(0, i).findLast(timed);
     const after = bars.slice(i + 1).find(timed);
-    const dist = Math.max(0, (before ?? after ?? ms) - ms, ms - (after ?? before ?? ms));
-    if (dist < bestDist) {
-      best = i;
-      bestDist = dist;
+    const off = Math.max(0, (before ?? after ?? ms) - ms, ms - (after ?? before ?? ms));
+    if (off < dist) {
+      pass = i;
+      dist = off;
     }
   }
-  return best;
+  return { pass, dist };
+}
+
+/**
+ * The pass of a drawn bar without a time whose neighbours' times (the nearest start before and after it) are
+ * nearest to `ms`, earlier one on a tie; -1 when the bar has no such pass.
+ */
+export const missingPassOf = (bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number =>
+  missing(bars, drawn, drawnBar, ms).pass;
+
+/**
+ * The pass of a drawn bar that a point at `ms` is for: the one without a time when `ms` is nearer to the gap it
+ * belongs in than to the start of every pass with a time; -1 when the bar is not drawn from any.
+ */
+export function pointPassOf(bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number {
+  const timed = passOf(bars, drawn, drawnBar, ms);
+  const gap = missing(bars, drawn, drawnBar, ms);
+  return timed < 0 || gap.dist < Math.abs(bars[timed]! - ms) ? gap.pass : timed;
 }
 
 /** Index of the non-null bar whose start is nearest to `ms`, earlier one on a tie; -1 when none. */

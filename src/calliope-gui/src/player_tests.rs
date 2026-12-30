@@ -3894,3 +3894,29 @@ fn publishing_the_timing_does_not_allocate() {
     assert_eq!(n, 0);
     assert_eq!(en.heard.read().unwrap().ahead_ns, 2);
 }
+
+#[test]
+fn a_nudge_of_10_ms_is_10_ms_at_44100_hz() {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+    let (_t, spec) = spec_of(PRACTICE);
+    let samples = vec![0i32; 44_100 * 3];
+    let config = flacenc::config::Encoder::default().into_verified().unwrap();
+    let source = flacenc::source::MemSource::from_samples(&samples, 1, 16, 44_100);
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, 4096).unwrap();
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).unwrap();
+    for source in &spec.sources {
+        std::fs::write(spec.dir.join(&source.file), sink.as_slice()).unwrap();
+    }
+    let (mut m, _b, _e) = manager();
+    m.open(&spec).unwrap();
+    let t0 = Instant::now();
+    m.seek(&spec.id, 1005, t0).unwrap();
+    let mut at = m.snapshot(&spec.id).unwrap().transport.position_ms;
+    for delta in [10, 10, 10, -10, -10, -10, -10, 100] {
+        let got = m.nudge(&spec.id, delta, t0).unwrap().position_ms;
+        assert_eq!(got as i64, at as i64 + delta, "from {at}");
+        at = got;
+    }
+}

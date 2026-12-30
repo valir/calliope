@@ -155,14 +155,16 @@
       const drawn = drawnBars();
       const pass = passOf(view.bars, drawn, bar, heardMs() ?? pl.transport.position_ms);
       const doubt = view.doubtful[pass];
+      const gone = drawn.some((b, i) => b === bar && view.bars[i] === null);
       title =
         pass < 0 ? 'This bar is not in the recording. Shift + click: it starts here.'
-        : `${doubt ? 'May be out of time. ' : syncRed()?.[pass].size ? 'Not heard in the recording. ' : ''}Click: play from here. Shift + click: this bar starts here.`;
+        : `${doubt ? 'May be out of time. ' : syncRed()?.[pass].size ? 'Not heard in the recording. ' : ''}${gone ? 'One of its repeats is not in the recording. ' : ''}Click: play from here. Shift + click: this bar starts here.`;
     }
     if (row.title !== title) row.title = title;
   }
 
-  /** The red of a row: of each bar the pass being played, else the one a click would go to. */
+  /** The red of a row: of each bar the pass being played, else the one a click would go to, and every pass
+   * without a time. */
   function paintRows(playing: number, ms: number): void {
     const sheet = tab.sheet!;
     const red = syncRed();
@@ -172,10 +174,11 @@
       const { firstBar, lastBar } = sheet.layout.rows[drawnTop + i];
       const keys = new Set<string>();
       for (let bar = firstBar; view && red && bar <= lastBar; bar++) {
-        let pass = drawn[playing] === bar ? playing : passOf(view.bars, drawn, bar, ms);
-        // In no pass in the recording: that is red too.
-        if (pass < 0) pass = drawn.indexOf(bar);
-        for (const key of red[pass] ?? []) keys.add(key);
+        const pass = drawn[playing] === bar ? playing : passOf(view.bars, drawn, bar, ms);
+        drawn.forEach((b, i) => {
+          if (b !== bar || (i !== pass && view.bars[i] !== null)) return;
+          for (const key of red[i] ?? []) keys.add(key);
+        });
       }
       const svg = sheet.layout.paint(drawnTop + i, keys);
       if (element.lastElementChild !== svg) element.lastElementChild!.replaceWith(svg);
