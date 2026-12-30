@@ -208,10 +208,12 @@ again gives the row in 0.5 ms with the number in the new colour. The note's own 
 ### 2.8 Points set by hand
 
 - A point is (bar in played order, ms). It is exact: the bar starts there.
-- **Matching again** covers the bars between the points before and after it, or up to the ends of the tab: coarse pass without jumps on that piece, held ends cost 20 per frame, then fine pass, bar times and the red rules. Tried: under 0.1 s per point.
+- **Matching again** covers the bars between the points before and after it, or up to the ends of the tab: coarse pass on that piece with jumps, as for the whole tab, held ends cost 20 per frame, then fine pass, bar times and the red rules. Measured: 0.1 to 0.25 s per point.
+  (Changed on 2026-12-30, after task 6: without jumps, one correct point in a tab with 8 extra bars took away their "missing" marks and moved 8 to 20 other bars. With jumps, on the trial's 8 songs, the marks stay and
+  no other bar moves; the unchanged tabs are not harmed.)
   The features stay in memory for the last synced tab (one entry); after a restart they are made again (a few seconds, with progress).
 - A point must lie after the point before it and before the next one, with at least a quarter of the normal length of the bars between them: "Bar 17 cannot start here: bar 12 is set to 0:42.3."
-- **What it brings:** in tabs with one guitar, three points in the worst places lowered the bars over 100 ms off by 2 to 5 points of percentage in six of eight songs and raised them by 1 to 2 in two. So a point
+- **What it brings** (measured without jumps): in tabs with one guitar, three points in the worst places lowered the bars over 100 ms off by 2 to 5 points of percentage in six of eight songs and raised them by 1 to 2 in two. So a point
   repairs its neighbourhood; it does not improve the whole song.
 
 ### 2.9 Playback

@@ -187,6 +187,65 @@ fn bars_without_a_time_and_long_bars_are_doubtful() {
     );
 }
 
+/// Bars written twice stay missing when points are set: far from them, beside them and on both
+/// sides. No other bar goes wrong or loses its time.
+#[test]
+fn a_point_keeps_repeated_bars_missing() {
+    for seed in 0..2 {
+        let (events, tracks, times) = band(seed);
+        let audio = stems(&tracks);
+        // Tab bars 16 to 23 are 8 to 15 once more.
+        let twice: Vec<usize> = (0..16).chain(8..48).collect();
+        let tab = Tab::new(&arrange(&events, &twice)).unwrap();
+        let first = matched(&tab, &audio);
+        let ms = |q: usize| (times[twice[q]] * 1000.0).round() as i64;
+        for points in [&[44][..], &[3], &[25], &[7], &[7, 25]] {
+            let mut got = first.clone();
+            for &q in points {
+                set(&tab, &audio, &mut got, q, Some(ms(q))).unwrap();
+            }
+            let missing: Vec<usize> = (0..56).filter(|&q| got.bars[q].is_none()).collect();
+            // Which of the two copies is left out may differ: they sound the same.
+            let k = missing[0];
+            assert_eq!(missing, (k..k + 8).collect::<Vec<_>>(), "{points:?}");
+            assert!((8..=16).contains(&k), "{points:?}: {missing:?}");
+            for (q, bar) in got.bars.iter().enumerate() {
+                if let Some(t) = bar {
+                    let played = if q < k { q } else { q - 8 };
+                    assert!((t - times[played]).abs() <= 0.05, "{points:?}, bar {q}");
+                }
+            }
+            for &q in &missing {
+                assert_eq!(got.doubtful.get(&q), Some(&Doubt::Missing), "{points:?}");
+            }
+            for &q in points {
+                set(&tab, &audio, &mut got, q, None).unwrap();
+            }
+            assert_eq!(got, first, "{points:?}");
+        }
+    }
+}
+
+/// With one guitar the drum stem places the bars, and it looks past the end of a stretch.
+#[test]
+fn the_order_of_points_does_not_matter() {
+    let (mut events, tracks, times) = band(3);
+    let audio = stems(&tracks);
+    events.notes.retain(|n| n[3] == GUITAR);
+    events.lanes.retain(|l| l.index == GUITAR);
+    let tab = Tab::new(&events).unwrap();
+    let first = matched(&tab, &audio);
+    let ms = |q: usize| (times[q] * 1000.0).round() as i64;
+    let both = |order: [usize; 2]| {
+        let mut got = first.clone();
+        for q in order {
+            set(&tab, &audio, &mut got, q, Some(ms(q))).unwrap();
+        }
+        got
+    };
+    assert_eq!(both([16, 24]), both([24, 16]));
+}
+
 /// The bar times are those of `without` outside the bars `changed`.
 fn same_outside(got: &Alignment, without: &Alignment, changed: std::ops::Range<usize>) {
     for q in 0..got.bars.len() {

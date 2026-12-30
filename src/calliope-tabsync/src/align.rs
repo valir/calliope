@@ -317,7 +317,9 @@ pub(crate) fn place(
 ) -> Result<Placed, Refusal> {
     let rows: usize = coarse.path.windows(2).filter(|w| w[0].i != w[1].i).count() + 1;
     let mut done = 0;
-    let pieces = fine(x, y, &coarse.path, &mut |more| {
+    let (n, m) = (x.frames, y.frames);
+    let free = [false; 2];
+    let pieces = fine(x, y, &coarse.path, 0..n, 0..m, free, &mut |more| {
         done += more;
         let all = (rows * COARSE_STEP) as f64;
         matching.meter.add(2.0 * more as f64 / all)

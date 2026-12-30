@@ -1,5 +1,6 @@
 //! Points set by hand (plan 2.8): "this bar starts here". The bars between the points before and
-//! after are matched again, without jumps and with those ends held; nothing else moves.
+//! after are matched again, as [`align`](crate::align) matches (with jumps over bars and over
+//! parts of the recording) but with those ends held; nothing else moves.
 //!
 //! The bar times are a function of tab, audio, tempo, key and points: taking a point away gives
 //! what there was without it, and without any point the result of [`align`](crate::align).
@@ -105,14 +106,15 @@ struct Stretches<'a> {
 }
 
 impl Stretches<'_> {
-    /// The fine path from point `from` to point `to` (the tab's ends without them); `None`
-    /// inside when there is too little of tab or audio to match.
+    /// The fine path from point `from` to point `to` (the tab's ends without them), in one
+    /// piece between each two jumps; `None` inside when there is too little of tab or audio to
+    /// match.
     fn path(
         &self,
         from: Option<Point>,
         to: Option<Point>,
         go: &dyn Fn() -> bool,
-    ) -> Result<Option<fine::Piece>, PointError> {
+    ) -> Result<Option<Vec<fine::Piece>>, PointError> {
         let fps = f64::from(FPS);
         let (n, m) = (self.x.frames, self.y.frames);
         let row = |p: Point| ((self.lines[p.0].time * fps).round_ties_even() as usize).min(n);
@@ -130,8 +132,20 @@ impl Stretches<'_> {
             let first = a / COARSE_STEP;
             first..b.div_ceil(COARSE_STEP).max(first + 2).min(all)
         };
-        let rows = cover(r0, r1, self.coarse_x.frames);
-        let columns = cover(j0, j1, self.coarse_y.frames);
+        let mut rows = cover(r0, r1, self.coarse_x.frames);
+        let mut columns = cover(j0, j1, self.coarse_y.frames);
+        // With the row and column of the point at the end: the bars before it can be left out
+        // only by a jump to its bar.
+        if let Some(p) = to {
+            rows.end = rows
+                .end
+                .max(self.lines[p.0].row + 1)
+                .min(self.coarse_x.frames);
+            columns.end = columns
+                .end
+                .max(j1 / COARSE_STEP + 1)
+                .min(self.coarse_y.frames);
+        }
         if rows.is_empty() || columns.is_empty() {
             return Ok(None);
         }
@@ -141,11 +155,23 @@ impl Stretches<'_> {
         );
         let costs = Costs::new(&xs, &ys, 0.5);
         let held = |p: Option<Point>| if p.is_some() { HELD } else { END };
+        let mut bar = vec![false; xs.frames];
+        let first = from.map_or(0, |p| p.0);
+        let last = to.map_or(self.lines.len() - 1, |p| p.0 + 1);
+        for line in &self.lines[first..last] {
+            if let Some(b) = line
+                .row
+                .checked_sub(rows.start)
+                .and_then(|i| bar.get_mut(i))
+            {
+                *b = true;
+            }
+        }
         let found = coarse(
             &costs,
             xs.frames,
             ys.frames,
-            &vec![false; xs.frames],
+            &bar,
             [held(from), held(to)],
             true,
             &mut |_| go(),
@@ -156,9 +182,8 @@ impl Stretches<'_> {
             .iter()
             .map(|s| s.moved(rows.start, columns.start))
             .collect();
-        let costs = Costs::new(self.x, self.y, 2.0);
         let ends = [from.is_some(), to.is_some()];
-        fine::held(&costs, &path, r0..r1, j0..j1, ends, &mut |_| go())
+        fine::fine(self.x, self.y, &path, r0..r1, j0..j1, ends, &mut |_| go())
             .map(Some)
             .ok_or(PointError::Cancelled)
     }
@@ -179,12 +204,19 @@ impl Stretches<'_> {
         let length = self.y.frames as f64 / f64::from(FPS);
         let low = from.map_or(0.0, |p| seconds(p.1));
         let high = to.map_or(length, |p| seconds(p.1)).max(low);
-        let piece = self.path(from, to, go)?;
+        // The times of all bars in the pieces, and where the last of them ends.
+        let found = match self.path(from, to, go)? {
+            Some(pieces) => Some(
+                bars::bar_times(self.lines, &pieces, length, &|| go())
+                    .ok_or(PointError::Cancelled)?,
+            ),
+            None => None,
+        };
         // The point's own bar keeps its time.
         let free = first + usize::from(from.is_some());
         for (q, bar) in bars.iter_mut().enumerate().take(last).skip(free) {
-            *bar = match (&piece, from, to) {
-                (Some(piece), ..) => Some(bars::line_time(self.lines[q], piece)),
+            *bar = match (&found, from, to) {
+                (Some((times, _)), ..) => times[q],
                 // Too little to match: evenly between the points.
                 (None, Some(a), Some(b)) => {
                     let t = |q: usize| self.lines[q].time;
@@ -216,8 +248,8 @@ impl Stretches<'_> {
         }
         if to.is_none() {
             let start = bars.iter().rev().find_map(|&t| t).unwrap_or(0.0);
-            *end = match &piece {
-                Some(piece) => bars::line_time(self.lines[count], piece),
+            *end = match &found {
+                Some((_, end)) => *end,
                 // Only the point's own bar has a time: it gets its normal length.
                 None => start + self.lines[first + 1].time - self.lines[first].time,
             }
@@ -326,6 +358,10 @@ pub fn rematch(
             lines: &lines,
             drums_help: drums_help(&x, &y, audio),
         };
+        // Before any stretch is matched: the drum stem looks at the bar after the stretch too.
+        for (&q, &at) in &out.points {
+            out.bars[q] = Some(seconds(at));
+        }
         let point = |p: (&usize, &u32)| (*p.0, *p.1);
         let before = out.points.range(..bar).next_back().map(point);
         let after = out.points.range(bar + 1..).next().map(point);

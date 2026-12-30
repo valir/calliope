@@ -80,39 +80,6 @@ fn join(out: &mut [[usize; 2]]) {
     }
 }
 
-/// The fine path of one stretch without jumps: the tab frames `rows` against the audio frames
-/// `audio` (both at least 2), around the coarse `path` (counted from the first frame of each).
-/// `held`: the path starts, or ends, at that end of the audio.
-pub(crate) fn held(
-    costs: &Costs,
-    path: &[Step],
-    rows: std::ops::Range<usize>,
-    audio: std::ops::Range<usize>,
-    held: [bool; 2],
-    tick: &mut dyn FnMut(usize) -> bool,
-) -> Option<Piece> {
-    let (from, to) = (audio.start, audio.end);
-    let (r0, r1) = (rows.start, rows.end);
-    let mut band = band(path, rows, from, to);
-    if let (true, Some(first)) = (held[0], band.first_mut()) {
-        *first = [from, from + 2];
-    }
-    if let (true, Some(last)) = (held[1], band.last_mut()) {
-        *last = [to - 2, to];
-    }
-    join(&mut band);
-    for r in &mut band {
-        *r = [r[0] - from, r[1] - from];
-    }
-    let points = warp(costs, r0, from, to - from, &band, tick)?;
-    let fps = f64::from(FPS);
-    Some(Piece {
-        rows: (r0 / COARSE_STEP, (r1 - 1) / COARSE_STEP),
-        tab: points.iter().map(|p| (p.0 + r0) as f64 / fps).collect(),
-        audio: points.iter().map(|p| (p.1 + from) as f64 / fps).collect(),
-    })
-}
-
 /// Banded warping of the tab frames `rows` against the audio frames from `offset` on (`band`
 /// counts from there): the path as (row in `rows`, column from `offset`).
 fn warp(
@@ -196,16 +163,22 @@ fn warp(
     Some(path)
 }
 
-/// The fine path of every piece of the coarse `path`. `x`, `y`: the features of tab and audio at
-/// 50 frames per second; the coarse ones had a tenth of these, rounded down.
+/// The fine path of every piece of the coarse `path`, between two of its jumps, within the tab
+/// frames `rows` and the audio frames `audio` (both at least 2). `path` is counted from the first
+/// frame of tab and audio. `held`: the path starts, or ends, at exactly that end of both.
+///
+/// `x`, `y`: the features of tab and audio at 50 frames per second; the coarse ones had a tenth
+/// of these, rounded down.
 pub(crate) fn fine(
     x: &Features,
     y: &Features,
     path: &[Step],
+    rows: std::ops::Range<usize>,
+    audio: std::ops::Range<usize>,
+    held: [bool; 2],
     tick: &mut dyn FnMut(usize) -> bool,
 ) -> Option<Vec<Piece>> {
     let costs = Costs::new(x, y, 2.0);
-    let (n, m) = (x.frames, y.frames);
     let fps = f64::from(FPS);
     let mut cuts = vec![0];
     cuts.extend((1..path.len()).filter(|&t| path[t].jumped()));
@@ -216,25 +189,46 @@ pub(crate) fn fine(
         let (a, b) = (w[0], w[1]);
         let part = &path[a..b];
         let (head, tail) = (part[0], part[part.len() - 1]);
-        let r0 = head.i as usize * COARSE_STEP;
-        let r1 = n.min((tail.i as usize + 1) * COARSE_STEP);
-        let mut from = match a {
-            0 => 0,
-            _ => (head.j as usize * COARSE_STEP).saturating_sub(25),
+        let (first, last) = (a == 0, b == path.len());
+        let (hold_head, hold_tail) = (first && held[0], last && held[1]);
+        let r0 = match hold_head {
+            true => rows.start,
+            false => rows.start.max(head.i as usize * COARSE_STEP),
         };
-        let to = match b == path.len() {
-            true => m,
-            false => m.min(tail.j as usize * COARSE_STEP + 35),
+        let r1 = match hold_tail {
+            true => rows.end,
+            false => rows.end.min((tail.i as usize + 1) * COARSE_STEP),
+        };
+        // Nothing but the row of the point that ends a stretch.
+        if r1 < r0 + 2 {
+            continue;
+        }
+        let mut from = match first {
+            true => audio.start,
+            false => audio
+                .start
+                .max((head.j as usize * COARSE_STEP).saturating_sub(25)),
+        };
+        let to = match last {
+            true => audio.end,
+            false => audio.end.min(tail.j as usize * COARSE_STEP + 35),
         };
         // Not before the end of the piece before.
         if let Some(&end) = pieces.last().and_then(|p| p.audio.last()) {
             from = from.max((end * fps) as usize + 1);
         }
         let from = from.min(to.saturating_sub(2));
-        let band: Vec<[usize; 2]> = band(part, r0..r1, from, to)
-            .into_iter()
-            .map(|[lo, hi]| [lo - from, hi - from])
-            .collect();
+        let mut band = band(part, r0..r1, from, to);
+        if let (true, Some(row)) = (hold_head, band.first_mut()) {
+            *row = [from, from + 2];
+        }
+        if let (true, Some(row)) = (hold_tail, band.last_mut()) {
+            *row = [to - 2, to];
+        }
+        join(&mut band);
+        for r in &mut band {
+            *r = [r[0] - from, r[1] - from];
+        }
         let points = warp(&costs, r0, from, to - from, &band, tick)?;
         pieces.push(Piece {
             rows: (head.i as usize, tail.i as usize),
