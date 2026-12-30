@@ -106,14 +106,14 @@ describe('what a file may hold', () => {
     expect(e.notes.every((n) => n[0] >= 0)).toBe(true);
   });
 
-  it('leaves out keys that MIDI does not have and drum sounds that are unknown', () => {
+  it('leaves out keys that MIDI does not have, and keeps the time of an unknown drum sound', () => {
     const score = tex('3.6.4 3.6 3.6 3.6');
     score.tracks[0]!.staves[0]!.bars[0]!.voices[0]!.beats[0]!.notes[0]!.fret = 200;
     expect(events(score).notes).toHaveLength(3);
 
     const drums = tex('\\instrument percussion \\articulation defaults (36).4 (38) (36) (38)');
     drums.tracks[0]!.staves[0]!.bars[0]!.voices[0]!.beats[0]!.notes[0]!.percussionArticulation = 5000;
-    expect(events(drums).notes.map((n) => n[2])).toEqual([38, 36, 38]);
+    expect(events(drums).notes.map((n) => n[2])).toEqual([0, 38, 36, 38]);
   });
 
   it('gives an instrument number within MIDI', () => {

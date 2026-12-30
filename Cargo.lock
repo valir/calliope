@@ -336,6 +336,8 @@ dependencies = [
 name = "calliope-tabsync"
 version = "0.1.0"
 dependencies = [
+ "claxon",
+ "flacenc",
  "realfft",
  "serde",
  "serde_json",

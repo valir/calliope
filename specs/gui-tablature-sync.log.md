@@ -3,3 +3,5 @@ architect | plan, approved by the owner 2026-12-30 | architect | done
 task 1 | crate, input checks, generated band | implementer (sonnet) | done; a note that rings past the last bar is cut, not refused; two lanes with one number are refused
 task 2 | features | implementer (sonnet) | done; equal to the reference within 1e-5; edge cases (silence, odd samples, short audio) have rules of their own
 task 4 | events from alphaTab | implementer (sonnet) | done, beside task 2; keys MIDI does not have are left out, notes are cut to the bars; Node 22.18 for the script
+task 3 | matching | implementer (sonnet) | done; same key and verdict as the reference in 76 generated cases; all five tempo starts always run
+task 5 | go / no-go | implementer (sonnet), run by the orchestrator | GO (2026-12-30): against the reference 99.3 to 100 % of the bars within 20 ms in all 8 songs, key 0, 56 of 56 wrong pairs refused, 8 of 8 right ones accepted with stems and with full audio, solo tab at 146.0 to 228.1 s, 2 to 4 s per song

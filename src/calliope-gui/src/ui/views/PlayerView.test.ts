@@ -508,7 +508,8 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     // Nothing acts from the page either while it is open.
     for (const k of PLAYER_KEYS) await press(k.key);
     untouched();
-  });
+    // Some 200 key presses: more than 5 s on a busy machine.
+  }, 20_000);
 
   it('no key acts under the dialog; ? and Escape close it', async () => {
     await show();

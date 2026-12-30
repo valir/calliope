@@ -29,6 +29,9 @@ const MAX_TICK = 30 * MAX_BPM * 960;
 /** A time signature such as 1000000/4 would click without end. */
 const MAX_CLICKS = 1_000_000;
 
+/** No drum sound of MIDI: the matching counts it with the cymbals and everything else. */
+const UNKNOWN_DRUM = 0;
+
 const TOO_LONG = 'The tab is longer than 30 minutes.';
 
 /** Throws an `Error` whose message is for the user when the tab is beyond the limits. */
@@ -36,6 +39,7 @@ export function tabEvents(core: typeof AlphaTab, score: AlphaTab.model.Score): T
   const tempo: TabEvents['tempo'] = [];
   const notes: TabEvents['notes'] = [];
   let clicks = 0;
+  const drums = new Set(score.tracks.filter((t) => t.staves.some((s) => s.isPercussion)).map((t) => t.index));
 
   // The generator adds a bar to its lookup before it sends anything of that bar.
   const checkBars = (): void => {
@@ -50,9 +54,14 @@ export function tabEvents(core: typeof AlphaTab, score: AlphaTab.model.Score): T
       // Ornaments split a note into thirds, so ticks can be fractions.
       const tick = Math.round(start);
       const end = Math.round(start + length);
-      const pitch = Math.round(key);
-      // A key that MIDI does not have (a high harmonic, an unknown drum sound) cannot be compared.
-      if (!Number.isFinite(tick) || !Number.isFinite(end) || !(pitch >= 0 && pitch <= 127)) return;
+      let pitch = Math.round(key);
+      if (!Number.isFinite(tick) || !Number.isFinite(end)) return;
+      if (!(pitch >= 0 && pitch <= 127)) {
+        // A key that MIDI does not have (a high harmonic) cannot be compared. A drum sound the file does not
+        // name still tells when something is hit.
+        if (!drums.has(track)) return;
+        pitch = UNKNOWN_DRUM;
+      }
       if (notes.length >= MAX_NOTES) throw new Error(`The tab has more than ${MAX_NOTES} notes.`);
       notes.push([tick, end - tick, pitch, track]);
     },
@@ -98,7 +107,7 @@ export function tabEvents(core: typeof AlphaTab, score: AlphaTab.model.Score): T
     index: track.index,
     // Old files can name an instrument that MIDI does not have.
     program: Math.max(0, Math.min(127, Math.trunc(track.playbackInfo.program) || 0)),
-    drums: track.staves.some((staff) => staff.isPercussion),
+    drums: drums.has(track.index),
   }));
 
   return {

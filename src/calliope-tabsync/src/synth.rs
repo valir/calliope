@@ -135,6 +135,28 @@ pub fn song(seed: u64, bars: u32) -> TabEvents {
     events
 }
 
+/// A tab made of the given bars of `events` (indices of played bars), in that order: parts cut
+/// out, written twice or moved. Each keeps the number of the drawn bar; one tempo throughout.
+pub fn arrange(events: &TabEvents, order: &[usize]) -> TabEvents {
+    let mut out = TabEvents {
+        bars: Vec::new(),
+        notes: Vec::new(),
+        ..events.clone()
+    };
+    let mut at = 0;
+    for &i in order {
+        let [start, end, drawn] = events.bars[i];
+        out.bars.push([at, at + (end - start), drawn]);
+        for n in &events.notes {
+            if (start..end).contains(&n[0]) {
+                out.notes.push([n[0] - start + at, n[1], n[2], n[3]]);
+            }
+        }
+        at += end - start;
+    }
+    out
+}
+
 /// Where the bars of [`song`] are in the recording: the start of every bar in seconds, then the
 /// end of the last one (`bars + 1` values). The tempo swings by about 10 % around 120 BPM.
 pub fn clock(seed: u64, bars: u32) -> Vec<f64> {
@@ -332,6 +354,25 @@ mod tests {
         for (a, b) in [(0, 8), (8, 16), (16, 24), (0, 1)] {
             assert_ne!(pitched(a), pitched(b), "bars {a} and {b}");
         }
+    }
+
+    #[test]
+    fn arranged_bars_keep_their_notes() {
+        let e = song(0, 8);
+        let a = arrange(&e, &[0, 1, 1, 7]);
+        assert_eq!(check(&a), Ok(()));
+        assert_eq!(a.bars.len(), 4);
+        assert_eq!(a.bars[2], [2 * BAR, 3 * BAR, 1]);
+        let of = |e: &TabEvents, bar: u32| {
+            e.notes
+                .iter()
+                .filter(|n| n[0] / BAR == bar)
+                .map(|n| [n[0] % BAR, n[1], n[2], n[3]])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(&a, 1), of(&e, 1));
+        assert_eq!(of(&a, 2), of(&e, 1));
+        assert_eq!(of(&a, 3), of(&e, 7));
     }
 
     #[test]

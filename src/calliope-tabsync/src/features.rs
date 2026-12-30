@@ -133,11 +133,26 @@ pub struct Cancelled;
 #[derive(Debug, Clone, Default)]
 pub struct AudioFeatures {
     features: Features,
+    full_audio: bool,
 }
 
 impl AudioFeatures {
+    /// For a recording with stems.
     pub fn new() -> AudioFeatures {
         AudioFeatures::default()
+    }
+
+    /// For a recording without stems: the caller [`add`](Self::add)s the full audio for every
+    /// group. The matching then asks for other limits to accept a tab (plan 2.5).
+    pub fn of_full_audio() -> AudioFeatures {
+        AudioFeatures {
+            full_audio: true,
+            ..AudioFeatures::default()
+        }
+    }
+
+    pub fn is_full_audio(&self) -> bool {
+        self.full_audio
     }
 
     /// Takes the mono samples of what `group` is compared with: its stem (for [`Group::Rest`]
