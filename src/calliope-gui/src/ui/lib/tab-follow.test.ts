@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { missingPassOf, nearestBar, passOf, placeAt, pointPassOf } from './tab-follow';
+import { bookmarkBar, missingPassOf, nearestBar, passOf, placeAt, pointPassOf } from './tab-follow';
 
 // Drawn bars 0 1 2, then 1 2 again, then 3; the second pass of bar 2 is not in the recording.
 const bars = [1000, 3000, 5000, 7000, null, 9000];
@@ -25,6 +25,41 @@ describe('placeAt', () => {
     expect(placeAt([], 100, {}, 50)).toBeNull();
     expect(placeAt([null, null], 100, {}, 50)).toBeNull();
     expect(placeAt([50], 60, { 0: 50 }, 55)).toEqual({ bar: 0, part: 1 });
+  });
+});
+
+describe('bookmarkBar', () => {
+  const plain = [1000, 3000, 5000, 7000];
+  it.each([
+    [749, -1],
+    [750, 0],
+    [1000, 0],
+    [2500, 0],
+    [2749, 0],
+    [2750, 1],
+    [2999, 1],
+    [3000, 1],
+    [8999, 3],
+    [9000, -1],
+  ])('%i ms is bar %i', (ms, want) => expect(bookmarkBar(plain, 9000, {}, ms)).toBe(want));
+  // Bar 1 has no second pass in the recording and ends at the hole.
+  it.each([
+    [4999, 1],
+    [5000, -1],
+    [6700, -1],
+    [6750, 3],
+    [7000, 3],
+  ])('with a hole: %i ms is bar %i', (ms, want) =>
+    expect(bookmarkBar([1000, 3000, null, 7000], 9000, { 1: 5000 }, ms)).toBe(want)
+  );
+  // A long bar 0: the eighth of its length reaches over 4500 ms.
+  it.each([
+    [4499, 0],
+    [4500, 2],
+  ])('a long bar: %i ms is bar %i', (ms, want) => expect(bookmarkBar([1000, null, 5000], 7000, {}, ms)).toBe(want));
+  it('has none without bars', () => {
+    expect(bookmarkBar([], 10, {}, 5)).toBe(-1);
+    expect(bookmarkBar([null, null], 10, {}, 5)).toBe(-1);
   });
 });
 

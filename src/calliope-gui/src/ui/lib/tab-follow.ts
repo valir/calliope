@@ -104,3 +104,13 @@ export function nearestBar(bars: (number | null)[], ms: number): number {
   }
   return best;
 }
+
+/** The bar a bookmark at `ms` belongs to: the next bar within an eighth of its start, else the bar playing at `ms`; -1 for none. */
+export function bookmarkBar(bars: (number | null)[], end: number, holes: Record<number, number>, ms: number): number {
+  const next = bars.findIndex((start) => start !== null && start > ms);
+  const place = placeAt(bars, end, holes, ms);
+  const length = place ? (holes[place.bar] ?? (next >= 0 ? bars[next]! : end)) - bars[place.bar]! : usualLength(bars);
+  if (next >= 0 && bars[next]! - ms <= length / 8) return next;
+  if (!place) return -1;
+  return holes[place.bar] !== undefined && ms >= holes[place.bar] ? -1 : place.bar;
+}
