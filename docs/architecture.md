@@ -637,7 +637,7 @@ the server out of the GUI.
   `target/` at the repository root. `cargo` commands work from anywhere in the repository
   (`-p <crate>` or `--workspace` pick the crate).
 - Prerequisites: Rust, `webkit2gtk-4.1 gtk3 base-devel alsa-lib clang` (clang = libclang for the time-stretch binding's
-  bindgen; the C++ compiler comes with base-devel), Node.js >= 22.12 with npm; run
+  bindgen; the C++ compiler comes with base-devel), Node.js >= 22.18 with npm; run
   `npm ci` (in `src/calliope-gui/`) once after cloning and after `package-lock.json` changes. At run time the import
   needs `yt-dlp` and `ffmpeg` (`pacman -S yt-dlp ffmpeg`); tests need `ffmpeg`, `python3` and
   `unshare`/`ip` (util-linux, iproute2), never yt-dlp or the real separation model.

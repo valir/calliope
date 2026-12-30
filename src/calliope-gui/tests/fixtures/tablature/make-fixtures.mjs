@@ -4,6 +4,7 @@ import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as alphaTab from '@coderline/alphatab/core';
+import { tabEvents } from '../../../src/ui/lib/tab-events.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const riff = ['3.6.8 5.6 3.5 5.5 3.4 5.4 3.5 5.5', '7.4.4 5.4 7.5 5.5', '0.6.2 3.6.4 5.6', '5.3.8 7.3 5.2 8.2 5.1 8.1 5.2 7.3'];
@@ -208,3 +209,42 @@ put('formats.mxl', zipOf([
   ['META-INF/container.xml', '<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>'],
   ['score.musicxml', musicXml()],
 ]));
+
+// --- Tablature sync: `sync.gp` and its events `sync-events.json`, which the Rust tests play as audio.
+// 24 written bars, 32 played: bars 5 to 14 repeat, with a first ending (bar 13) and a second (bar 14).
+// Every bar has its own chord and rhythm, so no stretch of it can be taken for another one.
+
+{
+  const BARS = 24;
+  // A fixed generator: the same music at every run.
+  let state = 7;
+  const pick = (list) => list[(state = (state * 48271) % 2147483647) % list.length];
+
+  /** Lengths in eighths that fill one 4/4 bar. */
+  const rhythms = [[2, 2, 2, 2], [3, 3, 2], [2, 1, 1, 4], [1, 1, 2, 1, 1, 2], [4, 2, 1, 1], [1, 3, 1, 3], [6, 1, 1], [1, 1, 1, 1, 4]];
+  const duration = { 1: '8', 2: '4', 3: '4{d}', 4: '2', 6: '2{d}' };
+  const beatsOf = (note) => pick(rhythms).map((eighths) => `${note()}.${duration[eighths]}`).join(' ');
+  // Roots as frets of the low E and the A string.
+  const roots = Array.from({ length: BARS }, () => ({ fret: pick([0, 1, 2, 3, 5, 7, 8, 10]), string: pick([6, 5]) }));
+
+  const marks = (bar) => [bar === 4 ? '\\ro' : '', bar === 12 ? '\\ae 1 \\rc 2' : '', bar === 13 ? '\\ae 2' : ''].join(' ');
+  const staff = (bar) => Array.from({ length: BARS }, (_, i) => `${marks(i)} ${bar(roots[i], i)}`).join(' | ');
+  const strings = 'E4 B3 G3 D3 A2 E2';
+
+  const rhythmGuitar = staff(({ fret, string }) => beatsOf(() => `(${fret}.${string} ${fret + 2}.${string - 1} ${fret + 2}.${string - 2})`));
+  const leadGuitar = staff(({ fret }) => beatsOf(() => `${fret + pick([0, 2, 3, 5, 7, 9, 10, 12])}.${pick([1, 2, 3])}`));
+  const lowBass = staff(({ fret, string }) => beatsOf(() => `${pick([fret, fret, fret + 2])}.${string - 2}`));
+  const kit = staff(() => beatsOf(() => pick(['(36)', '(38)', '(42)', '(36 42)', '(38 42)', '(36 49)', '(45)'])));
+
+  const tex = [
+    `\\title "sync" \\artist "Calliope tests" \\tempo 120 .`,
+    `\\track "Rhythm" \\instrument 29 \\tuning (${strings}) ${rhythmGuitar}`,
+    `\\track "Lead" \\instrument 27 \\tuning (${strings}) ${leadGuitar}`,
+    `\\track "Bass" \\instrument 33 \\tuning (G2 D2 A1 E1) ${lowBass}`,
+    `\\track "Drums" \\instrument percussion \\articulation defaults ${kit}`,
+  ].join(' ');
+  const data = new alphaTab.exporter.Gp7Exporter().export(alphaTab.importer.ScoreLoader.loadAlphaTex(tex), new alphaTab.Settings());
+  put('sync.gp', data);
+  const events = tabEvents(alphaTab, alphaTab.importer.ScoreLoader.loadScoreFromBytes(data, new alphaTab.Settings()));
+  put('sync-events.json', `${JSON.stringify(events)}\n`);
+}

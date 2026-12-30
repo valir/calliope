@@ -5,7 +5,7 @@
   "license": "MPL-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.18"
   },
   "scripts": {
     "build:app": "vite build && cargo build --release",
