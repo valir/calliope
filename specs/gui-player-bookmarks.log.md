@@ -15,3 +15,4 @@ fix round 1 | tied notes, busy hint, stronger test, held key | implementer (sonn
 tester | all criteria pass, 11 tests added | tester | done
 reviewer | second pass over the fixes | reviewer | approved; 1 minor, 1 nit
 fix round 2 | a note held from an earlier bar of the row stays lit | orchestrator | done
+report | specs/gui-player-bookmarks.report.md | orchestrator | done
