@@ -8,3 +8,4 @@ task 5 | go / no-go | implementer (sonnet), run by the orchestrator | GO (2026-1
 task 6 | red notes and points | implementer (sonnet) | done; on the trial's 8 songs 0.68 % of 36,200 right chords red (worst lane 3.8 %), 0.17 % of 1,780 bars out of time, bars 158-181 of Only The Good Die Young: none doubtful, 3.0 % red; go/no-go numbers unchanged
 task 7 | storage of the sync | implementer (sonnet) | done
 task 9 | heard_ms | implementer (sonnet) | done; the sound card's own timestamps unproven here (no sound card)
+task 10 | which bar is played | local (qwen4) | done, right first time, 80 s, equal to the reference on 400,000 cases
