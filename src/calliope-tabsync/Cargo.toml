@@ -1,0 +1,21 @@
+[package]
+name = "calliope-tabsync"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Matching a tab with a recording: the time of every played bar, from samples and the tab's notes. No files, no Tauri/GTK."
+
+[lib]
+name = "calliope_tabsync"
+path = "src/lib.rs"
+
+[features]
+# The generated test band (src/synth.rs). For dev-dependencies only; never in the shipped app.
+synth = []
+
+[dependencies]
+realfft = "3.5"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

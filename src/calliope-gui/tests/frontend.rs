@@ -592,7 +592,7 @@ fn server_side_crates_stay_separate_from_the_gui() {
 
     let is_ui = |n: &str| n.starts_with("tauri") || n.starts_with("gtk") || n.starts_with("webkit");
     // calliope-stems is added by a later task; check it as soon as it exists.
-    for krate in ["calliope-lib", "calliope-stems"] {
+    for krate in ["calliope-lib", "calliope-stems", "calliope-tabsync"] {
         if !members.contains(&krate) {
             assert_eq!(
                 krate, "calliope-stems",
@@ -615,6 +615,7 @@ fn server_side_crates_stay_separate_from_the_gui() {
         "calliope-gui must not depend on calliope-stems"
     );
     assert!(!reachable_packages(&meta, "calliope-lib").contains("calliope-gui"));
+    assert!(!reachable_packages(&meta, "calliope-tabsync").contains("calliope-gui"));
     for server in ["tiny_http", "hyper", "axum", "actix-web", "warp"] {
         assert!(
             !reachable_packages(&meta, "calliope-lib").contains(server),

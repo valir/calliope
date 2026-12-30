@@ -4,7 +4,8 @@
 #   calliope-gui    desktop app (Rust + Tauri, Svelte frontend in src/calliope-gui/src/ui)
 #   calliope-lib    shared library: stems API types, FLAC parser, process runner, HTTP client
 #   calliope-stems  edge-AI stem extraction server (runs on archserver)
-members = ["src/calliope-gui", "src/calliope-lib", "src/calliope-stems"]
+#   calliope-tabsync matching a tab with a recording (no Tauri, no file access)
+members = ["src/calliope-gui", "src/calliope-lib", "src/calliope-stems", "src/calliope-tabsync"]
 default-members = ["src/calliope-gui"]
 package.license = "MPL-2.0"  # inherited by every crate (license.workspace = true)
 resolver = "2"
@@ -22,4 +23,14 @@ opt-level = 3
 
 # Signalsmith Stretch is C++ compiled by the crate's build script; unoptimised it is too slow for the tests.
 [profile.dev.package.signalsmith-stretch]
+opt-level = 3
+
+# Matching a tab with a recording is number crunching; unoptimised its tests take minutes.
+[profile.dev.package.calliope-tabsync]
+opt-level = 3
+
+[profile.dev.package.realfft]
+opt-level = 3
+
+[profile.dev.package.rustfft]
 opt-level = 3

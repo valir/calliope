@@ -81,6 +81,14 @@ you do.
 |---|---|---|---|---|---|
 | `tiny_http` | dependency | `0.12` | 0.12.0 | MIT OR Apache-2.0 | small synchronous HTTP server for the calliope-stems API |
 
+`calliope-tabsync` (`src/calliope-tabsync/Cargo.toml`, matching a tab with a recording, linked into calliope-gui;
+no Tauri/GTK). It also uses `serde` and `serde_json` (dev) from the tables above.
+
+| Name | Kind | Range | Locked | Licence | Purpose |
+|---|---|---|---|---|---|
+| `realfft` | dependency | `3.5` | 3.5.1 | MIT | FFT of real input for the audio features |
+| `rustfft` | dependency of `realfft` | (from `realfft`) | 6.4.1 | MIT OR Apache-2.0 | the FFT itself |
+
 ## npm packages (`src/calliope-gui/package.json`)
 
 | Name | Kind | Range | Installed | Licence | Purpose |
