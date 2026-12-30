@@ -10,7 +10,7 @@ import SourceSelect from '../components/player/SourceSelect.svelte';
 import { lib, resetLibrary } from '$lib/library-state.svelte';
 import { pl, resetPlayer } from '$lib/player-state.svelte';
 import { ui } from '$lib/app-state.svelte';
-import { PLAYER_KEYS } from '$lib/player-keys';
+import { BOOKMARK_KEYS, PLAYER_KEYS } from '$lib/player-keys';
 import { resetTab, tab, tabRows } from '$lib/tab-state.svelte';
 import { resetTabSync, tabSync } from '$lib/tab-sync.svelte';
 import { FIXTURE_TRACKS, PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
@@ -428,7 +428,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
 
     await press('?', document.body, { shiftKey: true });
     const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
-    expect(dialog.querySelectorAll('kbd')).toHaveLength(PLAYER_KEYS.length);
+    expect(dialog.querySelectorAll('kbd')).toHaveLength(PLAYER_KEYS.length + BOOKMARK_KEYS.length);
   });
 
   const points = () => calls.filter((c) => c[0] === 'set_tab_point');

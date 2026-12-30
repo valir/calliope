@@ -70,6 +70,8 @@ const KEPT: Record<Exclude<Owner, 'text'>, readonly string[]> = {
 
 export interface KeyLike {
   key: string;
+  /** `KeyboardEvent.code`; the key's position, the same with Shift and in every layout. */
+  code?: string;
   shiftKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
@@ -95,6 +97,28 @@ export function playerKey(e: KeyLike, owner: Owner): PlayerAction | null {
   }
   return PLAYER_KEYS.find((x) => x.key === key)?.action ?? null;
 }
+
+export type BookmarkKey = { n: number; act: 'jump' | 'set' | 'delete' };
+
+/** Matched by position (`Digit0` to `Digit9`), so that it stays the same with Shift and in every layout. */
+export function bookmarkKey(e: KeyLike, owner: Owner): BookmarkKey | null {
+  if (owner === 'text' || e.metaKey || e.altKey || e.getModifierState?.('AltGraph')) return null;
+  const m = /^Digit([0-9])$/.exec(e.code ?? '');
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (e.ctrlKey) return { n, act: e.shiftKey ? 'delete' : 'set' };
+  // No present key is lost: `-` is on the 6 key of a French keyboard, `=` on Shift+0 of a German one.
+  if (playerKey(e, owner)) return null;
+  // French layouts write digits with Shift; on a US keyboard Shift+3 stays without meaning.
+  if (e.shiftKey) return /^[0-9]$/.test(e.key) ? { n, act: 'jump' } : null;
+  return { n, act: 'jump' };
+}
+
+export const BOOKMARK_KEYS = [
+  { keys: '1 to 9, 0', text: 'Go to the bookmark' },
+  { keys: 'Ctrl + digit', text: 'Set or move the bookmark here' },
+  { keys: 'Ctrl + Shift + digit', text: 'Delete the bookmark' },
+] as const;
 
 const TEXT_INPUT = 'input:not([type="button"], [type="checkbox"], [type="radio"], [type="submit"], [type="reset"], [type="range"])';
 const DROPDOWN = '[aria-haspopup="listbox"], [role="combobox"]';

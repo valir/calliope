@@ -4,3 +4,4 @@ task 1 | bookmarks in the player state | implementer (sonnet) | done
 task 2 | session and command | implementer (sonnet) | done; at 50 % the sound cannot be compared sample by sample (the stretcher differs from run to run), so positions are compared there
 task 3 | markSlots | local (qwen4) | done; equal to a reference on 100000 random inputs
 task 4 | bookmarkBar | local (qwen4) | done; equal to a reference on 200000 random inputs (two runs worked on it at once by mistake)
+task 5 | bookmarkKey and the ? list | local (qwen4) | done; the orchestrator adapted the count of keys in PlayerView.test.ts

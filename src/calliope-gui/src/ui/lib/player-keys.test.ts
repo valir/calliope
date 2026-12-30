@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { keyName, ownerOf, playerKey, PLAYER_KEYS, type KeyLike, type Owner } from './player-keys';
+import { bookmarkKey, keyName, ownerOf, playerKey, PLAYER_KEYS, type BookmarkKey, type KeyLike, type Owner } from './player-keys';
 
 const ev = (key: string, mods: Partial<KeyLike> & { altGraph?: boolean } = {}): KeyLike => ({
   key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...mods,
@@ -88,5 +88,43 @@ describe('ownerOf', () => {
     expect(of('<div role="alertdialog"></div><div id="t"></div>')).toBe('text');
     expect(of('<div role="listbox" data-state="open"></div><div id="t"></div>')).toBe('text');
     expect(of('<div role="dialog" data-state="closed"></div><div id="t"></div>')).toBe('page');
+  });
+});
+
+describe('bookmarkKey', () => {
+  const bm = (key: string, code: string | undefined, mods: Parameters<typeof ev>[1] = {}): BookmarkKey | null =>
+    bookmarkKey(ev(key, { code, ...mods }), 'page');
+
+  it.each<[string, string | undefined, Parameters<typeof ev>[1], BookmarkKey | null]>([
+    ['3', 'Digit3', {}, { n: 3, act: 'jump' }],
+    ['0', 'Digit0', {}, { n: 0, act: 'jump' }],
+    ['3', 'Digit3', { ctrlKey: true }, { n: 3, act: 'set' }],
+    ['#', 'Digit3', { ctrlKey: true, shiftKey: true }, { n: 3, act: 'delete' }],
+    ['"', 'Digit3', { ctrlKey: true }, { n: 3, act: 'set' }],
+    ['3', 'Digit3', { shiftKey: true }, { n: 3, act: 'jump' }],
+    ['#', 'Digit3', { shiftKey: true }, null],
+    ['-', 'Digit6', {}, null],
+    ['6', 'Digit6', { shiftKey: true }, { n: 6, act: 'jump' }],
+    ['=', 'Digit0', { shiftKey: true }, null],
+    ['3', 'Digit3', { altKey: true }, null],
+    ['3', 'Digit3', { metaKey: true }, null],
+    ['3', 'Digit3', { ctrlKey: true, altKey: true }, null],
+    ['3', 'Digit3', { altGraph: true }, null],
+    ['3', 'Numpad3', {}, null],
+    ['End', 'Numpad1', {}, null],
+    ['F3', 'F3', {}, null],
+    ['3', undefined, {}, null],
+  ])('%s %s %j', (key, code, mods, want) => {
+    expect(bm(key, code, mods), `${key} ${code}`).toEqual(want);
+  });
+
+  it('leaves the digits to text fields, with Ctrl or not', () => {
+    for (const mods of [{}, { ctrlKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      expect(bookmarkKey(ev('3', { code: 'Digit3', ...mods }), 'text')).toBeNull();
+    }
+  });
+
+  it.each<Owner>(['button', 'radio', 'dropdown', 'slider', 'waveform', 'tree'])('%s passes the digit on', (owner) => {
+    expect(bookmarkKey(ev('3', { code: 'Digit3' }), owner)).toEqual({ n: 3, act: 'jump' });
   });
 });
