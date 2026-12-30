@@ -6700,3 +6700,154 @@ fn qa_pt_a_jump_while_playing_with_a_section_count_in_keeps_playing_from_the_tar
     assert!(r.pos() >= 10_000, "{}", r.pos());
     assert!(r.snap().transport.playing);
 }
+
+// ---- specs/gui-player-bookmarks.md ----------------------------------------
+
+fn bm_set(r: &mut Rig, n: u8, ms: Option<f64>) -> PlayerSnapshot {
+    let id = r.id();
+    r.m.bookmark(&id, BookmarkEdit::Set { n, ms }, r.t0)
+        .unwrap()
+}
+
+fn bm_delete(r: &mut Rig, n: u8) -> PlayerSnapshot {
+    let id = r.id();
+    r.m.bookmark(&id, BookmarkEdit::Delete { n }, r.t0).unwrap()
+}
+
+fn bm_places(s: &PlayerSnapshot) -> Vec<(u8, Option<f64>)> {
+    s.bookmarks.iter().map(|b| (b.n, b.ms)).collect()
+}
+
+#[test]
+fn qa_bm_a_player_json_from_before_bookmarks_opens_without_a_note_or_bookmarks() {
+    for schema in [2, 5, 7] {
+        let text = format!(r#"{{"schema_version":{schema},"position_ms":3000,"speed":0.8}}"#);
+        let mut r = rig_with(PRACTICE, &text);
+        let s = r.snap();
+        assert_eq!(s.note, None, "schema {schema}");
+        assert!(!s.read_only);
+        assert!(s.bookmarks.is_empty());
+        r.m.close();
+        assert!(r.disk().unwrap().get("bookmarks").is_none());
+    }
+}
+
+#[test]
+fn qa_bm_a_newer_player_json_is_left_byte_for_byte() {
+    let text = r#"{"schema_version":8,"bookmarks":[{"n":3,"ms":1000,"label":"x"}],"new":1}"#;
+    let mut r = rig_with(PRACTICE, text);
+    assert!(r.snap().read_only);
+    bm_set(&mut r, 3, Some(5000.0));
+    bm_set(&mut r, 4, None);
+    bm_delete(&mut r, 3);
+    r.flush();
+    r.m.close();
+    let now = std::fs::read_to_string(r.spec.dir.join("player.json")).unwrap();
+    assert_eq!(now, text);
+}
+
+#[test]
+fn qa_bm_damaged_entries_are_dropped_and_the_good_ones_work() {
+    let text = r#"{"schema_version":7,"speed":0.8,"bookmarks":[
+        null,3,"x",[],{},{"n":2},{"ms":5},{"n":"2","ms":5},{"n":2.5,"ms":5},{"n":12,"ms":5},
+        {"n":2,"ms":null},{"n":2,"ms":-0.5},{"n":2,"ms":1e300},
+        {"n":9,"ms":9000},{"n":0,"ms":100},{"n":9,"ms":1}]}"#;
+    let mut r = rig_with(PRACTICE, text);
+    let s = r.snap();
+    assert_eq!(s.note, None);
+    assert_eq!(s.speed_pct, 80, "the rest of the file still counts");
+    assert_eq!(bm_places(&s), [(0, Some(100.0)), (9, Some(9000.0))]);
+    bm_set(&mut r, 1, Some(2000.0));
+    r.flush();
+    assert_eq!(
+        r.disk().unwrap()["bookmarks"],
+        json!([{"n":0,"ms":100.0},{"n":1,"ms":2000.0},{"n":9,"ms":9000.0}])
+    );
+}
+
+#[test]
+fn qa_bm_all_ten_keys_are_saved_reopened_and_deleted() {
+    let mut r = rig(PRACTICE);
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 0] {
+        bm_set(&mut r, n, Some(f64::from(n) * 1000.0 + 500.0));
+    }
+    let want: Vec<_> = (0..10u8)
+        .map(|n| (n, Some(f64::from(n) * 1000.0 + 500.0)))
+        .collect();
+    assert_eq!(bm_places(&r.snap()), want);
+    r.m.close();
+    r.reopen();
+    assert_eq!(bm_places(&r.snap()), want);
+    for n in 0..10 {
+        bm_delete(&mut r, n);
+    }
+    r.flush();
+    assert!(r.disk().unwrap().get("bookmarks").is_none());
+    let id = r.id();
+    assert!(r
+        .m
+        .bookmark(&id, BookmarkEdit::Set { n: 10, ms: None }, r.t0)
+        .is_err());
+}
+
+#[test]
+fn qa_bm_a_jump_to_a_bookmark_keeps_playing_or_paused_and_setting_there_changes_nothing() {
+    let mut r = rig(PRACTICE);
+    let id = r.id();
+    let place = bm_set(&mut r, 3, Some(7000.3)).bookmarks[0].ms.unwrap();
+    let t = r.m.jump_to(&id, place, false, r.t0).unwrap();
+    assert!(!t.playing);
+    assert_eq!(t.position_ms, 7000);
+    r.flush();
+    std::fs::remove_file(r.spec.dir.join("player.json")).unwrap();
+    // at the same place: nothing changes, nothing is written
+    assert_eq!(bm_places(&bm_set(&mut r, 3, None)), [(3, Some(place))]);
+    r.m.tick(r.after(3000));
+    assert!(r.disk().is_none());
+    r.play();
+    r.b.pull(4000);
+    let t = r.m.jump_to(&id, place, false, r.t0).unwrap();
+    assert!(t.playing);
+    assert_eq!(t.position_ms, 7000);
+}
+
+#[test]
+fn qa_bm_bpm_changes_and_a_removed_section_leave_the_moment_in_the_recording() {
+    // 120 BPM from 0, 100 BPM (600 ms) from 8000
+    let text = r#"{"schema_version":7,"tempo":{"beats_per_bar":4,"segments":[
+        {"start_ms":0,"bpm":120},{"start_ms":8000,"bpm":100}]}}"#;
+    let mut r = rig_with(PRACTICE, text);
+    let id = r.id();
+    bm_set(&mut r, 1, Some(9750.0));
+    assert_eq!(bm_places(&r.snap()), [(1, Some(9800.0))]);
+    let at = r.snap().tempo.segments[1].start_ms;
+    let s =
+        r.m.edit_sections(&id, SectionEdit::Remove { index: 1, at }, r.t0)
+            .unwrap();
+    assert_eq!(bm_places(&s), [(1, Some(10_000.0))], "the grid of 120 BPM");
+    r.flush();
+    assert_eq!(r.disk().unwrap()["bookmarks"][0]["ms"], json!(9800.0));
+    // no tempo at all: where it was stored
+    r.m.jump_to(&id, 0.0, false, r.t0).unwrap();
+    let s = r.m.set_bpm(&id, 0.0, r.t0).unwrap();
+    assert!(s.tempo.segments.is_empty());
+    assert_eq!(bm_places(&s), [(1, Some(9800.0))]);
+    // typed again: its beats
+    let s = r.m.set_bpm(&id, 60.0, r.t0).unwrap();
+    assert_eq!(bm_places(&s), [(1, Some(10_000.0))]);
+}
+
+#[test]
+fn qa_bm_opening_another_track_right_after_a_set_saves_it_with_its_own_track() {
+    let mut r = rig(PRACTICE);
+    let (_t2, other) = spec_of(WITH_TEMPO);
+    bm_set(&mut r, 5, Some(4321.0));
+    let s = r.m.open(&other).unwrap();
+    assert!(s.bookmarks.is_empty());
+    assert_eq!(r.disk().unwrap()["bookmarks"], json!([{"n":5,"ms":4321.0}]));
+    let first = r.id();
+    assert!(r
+        .m
+        .bookmark(&first, BookmarkEdit::Delete { n: 5 }, r.t0)
+        .is_err());
+}

@@ -60,7 +60,7 @@ beforeEach(() => {
     const a = (args ?? {}) as Record<string, unknown>;
     calls.push([cmd, a]);
     if (cmd === 'open_player') { channel = a.events as Channel<PlayerEvent>; return snap; }
-    if (cmd === 'player_tempo' || cmd === 'player_loop' || cmd === 'player_select_source') return snap;
+    if (cmd === 'player_tempo' || cmd === 'player_loop' || cmd === 'player_select_source' || cmd === 'player_bookmark') return snap;
     if (cmd === 'player_leave') return { ...idle };
     if (cmd.startsWith('player_')) return { ...idle, tempo_index: snap.transport.tempo_index };
     if (cmd === 'get_repository') return { root: '/r', is_default: false, status: 'ok' };
@@ -648,5 +648,78 @@ describe('gui-player-speed: edge cases through the rendered pane', () => {
     await fireEvent.keyDown(window, { key: ']', code: 'BracketRight' });
     await flush();
     expect(tempoActions()).toEqual([{ kind: 'speed-step', steps: 1 }]);
+  });
+});
+
+describe('gui-player-bookmarks: the keys, through the view', () => {
+  /** A US keyboard: what the digit row types with Shift. */
+  const SHIFTED = ')!@#$%^&*(';
+  const bookmarkActions = () => of('player_bookmark').map((c) => c.action);
+  const jumps = () => of('player_jump').map((c) => c.position);
+  const digit = async (n: number, mods: KeyboardEventInit = {}, target: Element | Window = window) => {
+    const left = await fireEvent.keyDown(target, { code: `Digit${n}`, key: mods.shiftKey ? SHIFTED[n] : String(n), ...mods });
+    await flush();
+    return left;
+  };
+
+  async function show(bookmarks: PlayerSnapshot['bookmarks']) {
+    const s = { ...bpmSnap(), bookmarks };
+    render(PlayerView);
+    await openTrack(s);
+  }
+
+  it('each of the ten digits sets, jumps to and deletes its own bookmark', async () => {
+    const all = Array.from({ length: 10 }, (_, n) => ({ n, ms: 1000 + n * 100 }));
+    await show(all);
+    for (let n = 0; n < 10; n++) await digit(n);
+    expect(jumps()).toEqual(all.map((b) => b.ms));
+    expect(of('player_play')).toHaveLength(0);
+    expect(of('player_pause')).toHaveLength(0);
+    for (let n = 0; n < 10; n++) await digit(n, { ctrlKey: true });
+    for (let n = 0; n < 10; n++) await digit(n, { ctrlKey: true, shiftKey: true });
+    expect(bookmarkActions()).toEqual([
+      ...all.map(({ n }) => ({ kind: 'set', n, ms: null })),
+      ...all.map(({ n }) => ({ kind: 'delete', n })),
+    ]);
+  });
+
+  it('a digit without a bookmark does nothing', async () => {
+    await show([{ n: 3, ms: 5000 }]);
+    for (const n of [0, 1, 2, 4, 5, 6, 7, 8, 9]) await digit(n);
+    await digit(4, { ctrlKey: true, shiftKey: true });
+    expect(jumps()).toEqual([]);
+    expect(bookmarkActions()).toEqual([]);
+  });
+
+  it('digits stay digits in the BPM field and in the list of keys, which names the three kinds', async () => {
+    await show([{ n: 3, ms: 5000 }]);
+    const field = input('BPM');
+    for (const mods of [{}, { ctrlKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      expect(await digit(3, mods, field)).toBe(true);
+    }
+    await fireEvent.keyDown(window, { key: '?', code: 'Minus', shiftKey: true });
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    const rows = [...within(dialog).getByTestId('bookmark-keys').children].map((row) =>
+      [...row.children].map((c) => c.textContent!.trim()),
+    );
+    expect(rows).toEqual([
+      ['1 to 9, 0', 'Go to the bookmark'],
+      ['Ctrl + digit', 'Set or move the bookmark here'],
+      ['Ctrl + Shift + digit', 'Delete the bookmark'],
+    ]);
+    expect(await digit(3, {}, dialog)).toBe(true);
+    expect(jumps()).toEqual([]);
+    expect(bookmarkActions()).toEqual([]);
+  });
+
+  it('without an open track the digits send nothing', async () => {
+    snap = bpmSnap();
+    render(PlayerView);
+    await flush();
+    await digit(3);
+    await digit(3, { ctrlKey: true });
+    await digit(3, { ctrlKey: true, shiftKey: true });
+    expect(jumps()).toEqual([]);
+    expect(bookmarkActions()).toEqual([]);
   });
 });

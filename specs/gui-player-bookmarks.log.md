@@ -12,3 +12,4 @@ task 8 | numbers on the synced tab | implementer (sonnet) | done; 2 px between t
 task 9 | the whole thing in the real app | implementer (sonnet) | done; a drop no longer shows the old place, equal places in one order; the orchestrator moved the drag readout below the triangles
 reviewer | first pass over 8e4d9aa..6d3bd57 | reviewer | changes required: 1 major (tied notes lose their light), 2 minor, 2 nits; none major in the bookmarks
 fix round 1 | tied notes, busy hint, stronger test, held key | implementer (sonnet) | done
+tester | all criteria pass, 11 tests added | tester | done
