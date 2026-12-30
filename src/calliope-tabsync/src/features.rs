@@ -25,6 +25,96 @@ const DECAY_FRAMES: usize = 6;
 const MIN_NOTES: usize = 8;
 /// A note is followed for this long; by then it is down to 2e-9.
 const MAX_NOTE_SECONDS: u32 = 30;
+/// Lowest semitone of the [`Tones`] and how many there are: MIDI keys 24 to 107.
+pub(crate) const TONE_LOW: u32 = 24;
+pub(crate) const TONES: usize = 84;
+/// [`Tones`] are kept as `(L - TONE_FLOOR) * TONE_STEPS` in 2 bytes.
+const TONE_FLOOR: f64 = -4.0;
+const TONE_STEPS: f64 = 4096.0;
+
+/// The energy of every semitone per fine frame, for the notes that are not heard (guitar and
+/// bass): `L = log10(1e-4 + band energy / (P95(frame energy) / 200))`, window 4096.
+/// Ten minutes take 5 MB per group.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Tones(Vec<[u16; TONES]>);
+
+impl Tones {
+    pub(crate) fn frames(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `L` of semitone `TONE_LOW + k` in frame `t`.
+    pub(crate) fn at(&self, t: usize, k: usize) -> f64 {
+        f64::from(self.0[t][k]) / TONE_STEPS + TONE_FLOOR
+    }
+}
+
+/// Collected while the chroma's spectra are made, then made into [`Tones`].
+struct Bands {
+    /// Bins `from..to` of every semitone.
+    bins: Vec<(usize, usize)>,
+    energy: Vec<[f32; TONES]>,
+    /// Energy of all bins, per frame.
+    total: Vec<f64>,
+}
+
+impl Bands {
+    fn new(stft: &Stft, rate: f64) -> Bands {
+        let frequency = |key: f64| 440.0 * ((key - 69.0) / 12.0).exp2();
+        let bins = (0..TONES)
+            .map(|k| {
+                let key = f64::from(TONE_LOW) + k as f64;
+                let (low, high) = (frequency(key - 0.5), frequency(key + 0.5));
+                let from = (0..stft.bins()).find(|&b| stft.frequency(b, rate) > low);
+                let from = from.unwrap_or(stft.bins());
+                let to = (from..stft.bins())
+                    .find(|&b| stft.frequency(b, rate) > high)
+                    .unwrap_or(stft.bins());
+                if to > from {
+                    return (from, to);
+                }
+                // No bin in the band: the one nearest to the semitone.
+                let off = |b: usize| (stft.frequency(b, rate) - frequency(key)).abs();
+                let nearest = (0..stft.bins())
+                    .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+                    .unwrap_or(0);
+                (nearest, nearest + 1)
+            })
+            .collect();
+        Bands {
+            bins,
+            energy: Vec::new(),
+            total: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, power: &[f64]) {
+        self.total.push(power.iter().sum());
+        self.energy.push(std::array::from_fn(|k| {
+            let (from, to) = self.bins[k];
+            power[from..to].iter().sum::<f64>() as f32
+        }));
+    }
+
+    /// `None` when at least 95 % of the frames are silent.
+    fn tones(mut self) -> Option<Tones> {
+        let reference = percentile(&mut self.total, 95.0) / 200.0;
+        if reference <= 0.0 {
+            return None;
+        }
+        Some(Tones(
+            self.energy
+                .into_iter()
+                .map(|row| {
+                    row.map(|e| {
+                        let level = (1e-4 + f64::from(e) / reference).log10();
+                        ((level - TONE_FLOOR) * TONE_STEPS).round() as u16
+                    })
+                })
+                .collect(),
+        ))
+    }
+}
 
 /// One pitched group, one entry per frame.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -129,10 +219,13 @@ impl std::error::Error for AddError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cancelled;
 
-/// Features of the recording, made group by group. The samples are not kept.
+/// Features of the recording, made group by group. The samples are not kept. Ten minutes with
+/// all groups take 20 MB, half of it the semitone spectra of guitar and bass.
 #[derive(Debug, Clone, Default)]
 pub struct AudioFeatures {
     features: Features,
+    /// Of the guitar and the bass, in the order of [`PITCHED`].
+    tones: [Option<Tones>; 2],
     full_audio: bool,
 }
 
@@ -176,11 +269,15 @@ impl AudioFeatures {
         let heard = signal.lasts_a_frame();
         match PITCHED.iter().position(|&g| g == group) {
             Some(at) => {
-                self.features.pitched[at] = if heard {
-                    pitched(&signal, group == Group::Bass, cancel)?
+                let (features, tones) = if heard {
+                    pitched(&signal, group == Group::Bass, at < self.tones.len(), cancel)?
                 } else {
-                    None
+                    (None, None)
                 };
+                self.features.pitched[at] = features;
+                if let Some(kept) = self.tones.get_mut(at) {
+                    *kept = tones;
+                }
             }
             None => {
                 self.features.drums = if heard { drums(&signal, cancel)? } else { None };
@@ -204,6 +301,14 @@ impl AudioFeatures {
         if let Some(d) = &mut self.features.drums {
             cut(d, n);
         }
+        for t in self.tones.iter_mut().flatten() {
+            cut(&mut t.0, n);
+        }
+    }
+
+    pub(crate) fn tones(&self, group: Group) -> Option<&Tones> {
+        let at = PITCHED.iter().position(|&g| g == group)?;
+        self.tones.get(at)?.as_ref()
     }
 
     pub fn features(&self) -> &Features {
@@ -233,6 +338,7 @@ fn energies(
     signal: &Signal,
     size: usize,
     (low, high): (f64, f64),
+    mut bands: Option<&mut Bands>,
     cancel: &AtomicBool,
 ) -> Result<Vec<[f64; 12]>, AddError> {
     let stft = Stft::new(size);
@@ -246,6 +352,7 @@ fn energies(
         })
         .collect();
     let mut out = Vec::with_capacity(signal.frames());
+    let mut power = Vec::new();
     let done = stft.run(signal, cancel, |_, spectrum, scale| {
         let mut e = [0.0f64; 12];
         for &(k, class) in &classes {
@@ -253,20 +360,35 @@ fn energies(
             e[class] += (re * re + im * im) * scale * scale;
         }
         out.push(e);
+        if let Some(bands) = bands.as_deref_mut() {
+            power.clear();
+            power.extend(spectrum.iter().map(|c| {
+                let (re, im) = (f64::from(c.re), f64::from(c.im));
+                (re * re + im * im) * scale * scale
+            }));
+            bands.add(&power);
+        }
     });
     done.then_some(out).ok_or(AddError::Cancelled)
 }
 
-/// `None` when the signal is silent.
-fn pitched(signal: &Signal, bass: bool, cancel: &AtomicBool) -> Result<Option<Pitched>, AddError> {
+/// `None` when the signal is silent. With `judged` the [`Tones`] too.
+fn pitched(
+    signal: &Signal,
+    bass: bool,
+    judged: bool,
+    cancel: &AtomicBool,
+) -> Result<(Option<Pitched>, Option<Tones>), AddError> {
     let range = if bass { (60.0, 1000.0) } else { (75.0, 2500.0) };
 
-    let classes = energies(signal, CHROMA_WINDOW, range, cancel)?;
+    let mut bands = judged.then(|| Bands::new(&Stft::new(CHROMA_WINDOW), signal.rate()));
+    let classes = energies(signal, CHROMA_WINDOW, range, bands.as_mut(), cancel)?;
     let total: Vec<f64> = classes.iter().map(|c| c.iter().sum()).collect();
     let loud = percentile(&mut total.clone(), 95.0);
     if loud <= 0.0 {
-        return Ok(None);
+        return Ok((None, None));
     }
+    let tones = bands.and_then(Bands::tones);
     let chroma = classes
         .iter()
         .zip(&total)
@@ -282,7 +404,7 @@ fn pitched(signal: &Signal, bass: bool, cancel: &AtomicBool) -> Result<Option<Pi
     drop(classes);
 
     // The rise of each pitch class in a shorter window, against the same loudness.
-    let classes = energies(signal, ONSET_WINDOW, range, cancel)?;
+    let classes = energies(signal, ONSET_WINDOW, range, None, cancel)?;
     let mut before = None;
     let mut rise: Vec<[f64; 12]> = classes
         .iter()
@@ -312,11 +434,12 @@ fn pitched(signal: &Signal, bass: bool, cancel: &AtomicBool) -> Result<Option<Pi
     for v in onsets.as_flattened_mut() {
         *v = v.min(1.0);
     }
-    Ok(Some(Pitched {
+    let features = Pitched {
         chroma,
         active,
         onsets,
-    }))
+    };
+    Ok((Some(features), tones))
 }
 
 /// `value / by` for values of 0 or more, where nothing over nothing is nothing.

@@ -2,14 +2,17 @@
 //! with known ones. Writes nothing.
 //!
 //!     align <events.json> <folder with guitar.flac, bass.flac, ...> [--full-audio]
-//!           [--reference bars.json]
+//!           [--reference bars.json] [--bars 158-181,200-210]
 //!
 //! `events.json` is what `node scripts/tab-events.mjs <tab>` writes (in src/calliope-gui).
 //! `--full-audio` compares every group with `audio.flac` or `original.flac` of the folder, or
 //! else with all its stems added up. `bars.json`: `{"bars": [seconds, ...]}`, the start of every
-//! played bar and then the end of the last one.
+//! played bar and then the end of the last one. `--bars`: ranges of played bars (from 1, both ends
+//! in them) to say the red notes of.
 //!
-//! The last line has the numbers as `key=value`. Exit code 0: matched, 3: refused, 1: error.
+//! Per lane of a guitar or bass: `red lane=.. group=.. judged=.. chords=.. red=.. share=..` (share in
+//! percent of the chords not heard); per bar whose notes are all red `doubtful bar=.. rule=..`; per
+//! range of `--bars` `range bars=a-b doubtful=.. chords=.. red=.. share=..`. The last line has the numbers as `key=value`. Exit code 0: matched, 3: refused, 1: error.
 //! Run it with `--release` for times that mean something.
 
 use std::fs;
@@ -20,10 +23,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use calliope_tabsync::{
-    align, Alignment, AudioFeatures, Fit, Group, Progress, Refusal, Tab, TabEvents,
+    align, heard, Alignment, AudioFeatures, Doubt, Fit, Group, Progress, Refusal, Tab, TabEvents,
 };
 
-const USAGE: &str = "usage: align <events.json> <stems folder> [--full-audio] [--reference <json>]";
+const USAGE: &str =
+    "usage: align <events.json> <stems folder> [--full-audio] [--reference <json>] [--bars a-b,...]";
 const STEMS: [&str; 6] = ["guitar", "bass", "drums", "vocals", "other", "piano"];
 const REFUSED: u8 = 3;
 /// Longer files are refused by the matching; no need to read more than this.
@@ -34,15 +38,30 @@ struct Args {
     folder: String,
     full_audio: bool,
     reference: Option<String>,
+    /// Ranges of played bars from 1, both ends in them.
+    ranges: Vec<(usize, usize)>,
+}
+
+/// `a-b,c-d`; a single number is a range of one bar.
+fn parse_ranges(text: &str) -> Option<Vec<(usize, usize)>> {
+    text.split(',')
+        .map(|r| {
+            let (a, b) = r.split_once('-').unwrap_or((r, r));
+            let (a, b) = (a.parse().ok()?, b.parse().ok()?);
+            (1 <= a && a <= b).then_some((a, b))
+        })
+        .collect()
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let (mut paths, mut full_audio, mut reference) = (Vec::new(), false, None);
+    let mut ranges = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--full-audio" => full_audio = true,
             "--reference" => reference = Some(rest.next().ok_or(USAGE)?.clone()),
+            "--bars" => ranges = rest.next().and_then(|t| parse_ranges(t)).ok_or(USAGE)?,
             a if a.starts_with("--") => return Err(USAGE.into()),
             _ => paths.push(arg.clone()),
         }
@@ -53,6 +72,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         folder,
         full_audio,
         reference,
+        ranges,
     })
 }
 
@@ -246,6 +266,78 @@ fn compare(
     Ok(shares)
 }
 
+/// Writes the red notes and the doubtful bars; returns the counts for the last line.
+fn red(
+    tab: &Tab,
+    audio: &AudioFeatures,
+    got: &Alignment,
+    ranges: &[(usize, usize)],
+    out: &mut dyn Write,
+) -> Result<String, String> {
+    let write = |e: std::io::Error| e.to_string();
+    let share = |red: usize, chords: usize| 100.0 * red as f64 / chords.max(1) as f64;
+    let judged = heard(tab, audio, got);
+    let mut lanes: Vec<_> = tab.lanes().to_vec();
+    lanes.sort_by_key(|l| l.index);
+    let (mut chords, mut unheard) = (0, 0);
+    for lane in &lanes {
+        let group = match Group::of(lane) {
+            Group::Guitar => "guitar",
+            Group::Bass => "bass",
+            _ => continue,
+        };
+        let found = judged.iter().find(|l| l.lane == lane.index);
+        let (n, red) = found.map_or((0, 0), |l| (l.chords, l.unheard.len()));
+        (chords, unheard) = (chords + n, unheard + red);
+        writeln!(
+            out,
+            "red lane={} group={group} judged={} chords={n} red={red} share={:.2} spread={:.2}",
+            lane.index,
+            found.is_some(),
+            share(red, n),
+            found.map_or(0.0, |l| l.spread),
+        )
+        .map_err(write)?;
+    }
+    for (&bar, doubt) in &got.doubtful {
+        writeln!(out, "doubtful bar={} rule={}", bar + 1, doubt.as_str()).map_err(write)?;
+    }
+    for &(a, b) in ranges {
+        let bars = a - 1..b.min(tab.bars().len());
+        // The judged chords that start in these bars.
+        let mut inside: Vec<(u32, u32)> = tab
+            .notes()
+            .iter()
+            .filter(|n| judged.iter().any(|l| l.lane == n[3]))
+            .filter(|n| {
+                let q = tab.bars().partition_point(|bar| bar[0] <= n[0]) - 1;
+                bars.contains(&q) && got.bars[q].is_some()
+            })
+            .map(|n| (n[3], n[0]))
+            .collect();
+        inside.sort_unstable();
+        inside.dedup();
+        let red = inside
+            .iter()
+            .filter(|c| got.unheard.binary_search(c).is_ok())
+            .count();
+        writeln!(
+            out,
+            "range bars={a}-{b} doubtful={} chords={} red={red} share={:.2}",
+            got.doubtful.keys().filter(|q| bars.contains(q)).count(),
+            inside.len(),
+            share(red, inside.len()),
+        )
+        .map_err(write)?;
+    }
+    let time = got.doubtful.values().filter(|&&d| d == Doubt::Time).count();
+    Ok(format!(
+        "doubtful={} time={time} chords={chords} red={unheard} red_share={:.2}",
+        got.doubtful.len(),
+        share(unheard, chords)
+    ))
+}
+
 fn matched(args: &Args, out: &mut dyn Write) -> Result<u8, String> {
     let write = |e: std::io::Error| e.to_string();
     let text = fs::read_to_string(&args.events).map_err(|e| format!("{}: {e}", args.events))?;
@@ -308,10 +400,11 @@ fn matched(args: &Args, out: &mut dyn Write) -> Result<u8, String> {
         Some(reference) => format!(" {}", compare(&got, reference, out)?),
         None => String::new(),
     };
+    let marks = red(&tab, &audio, &got, &args.ranges, out)?;
     let timed: Vec<f64> = got.bars.iter().filter_map(|&t| t).collect();
     writeln!(
         out,
-        "result=match {} bars={} missing={} holes={} weak={} first={:.3} last={:.3} end={:.3} {cost}{shares}",
+        "result=match {} bars={} missing={} holes={} weak={} first={:.3} last={:.3} end={:.3} {marks} {cost}{shares}",
         fit_values(&got.fit),
         got.bars.len(),
         missing.len(),
@@ -414,15 +507,25 @@ mod tests {
             if full {
                 args.push("--full-audio");
             }
+            args.extend(["--bars", "9-16,48"]);
             let (code, text) = call(&args);
             println!("{text}");
             assert_eq!(code, 0, "{text}");
+            for part in [
+                "red lane=0 group=guitar judged=true chords=384 red=0 share=0.00",
+                "red lane=1 group=bass judged=true chords=192 red=0 share=0.00",
+                "range bars=9-16 doubtful=0 chords=96 red=0 share=0.00",
+                "range bars=48-48 doubtful=0 chords=12 red=0 share=0.00",
+            ] {
+                assert!(text.contains(part), "{part:?} not in {text:?}");
+            }
             let last = text.lines().last().unwrap();
             for part in [
                 "result=match key=0 ",
                 " bars=48 missing=0 holes=0 ",
                 " compared=48 ",
                 " within50=100.0 ",
+                " chords=576 red=0 red_share=0.00 ",
             ] {
                 assert!(last.contains(part), "{part:?} not in {last:?}");
             }
@@ -434,6 +537,9 @@ mod tests {
 
         assert_eq!(call(&[&tab, "/nonexistent"]).0, 1);
         assert_eq!(call(&[&tab]).0, 1);
+        for ranges in ["0-4", "5-2", "x", ""] {
+            assert_eq!(call(&[&tab, dir, "--bars", ranges]).0, 1, "{ranges}");
+        }
         assert_eq!(call(&[&tab, dir, "--reference", &tab]).0, 1);
     }
 }

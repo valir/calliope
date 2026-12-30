@@ -8,7 +8,7 @@ use crate::features::{Features, Pitched};
 const WEIGHTS: [f64; 3] = [1.0, 0.8, 0.5];
 /// Per frame: a step on one side only, a frame left out at an end, and each jump.
 const PEN: f64 = 0.15;
-const END: f64 = 0.3;
+pub(crate) const END: f64 = 0.3;
 const JUMP: f64 = 6.0;
 /// Rows between two looks at the cancel flag.
 pub(crate) const CANCEL_ROWS: usize = 64;
@@ -122,6 +122,15 @@ pub(crate) struct Step {
 }
 
 impl Step {
+    /// The same point, counted from `rows` and `columns` earlier.
+    pub(crate) fn moved(self, rows: usize, columns: usize) -> Step {
+        Step {
+            i: self.i + rows as u32,
+            j: self.j + columns as u32,
+            step: self.step,
+        }
+    }
+
     /// Whether the path jumped to get here.
     pub(crate) fn jumped(&self) -> bool {
         self.step == SKIP_TAB || self.step == SKIP_AUDIO
@@ -145,7 +154,8 @@ fn kept(n: usize, m: usize, bar_rows: usize) -> (usize, usize) {
 }
 
 /// The coarse pass over `n` tab frames and `m` audio frames, both at least 1 and below 65,536.
-/// `bar[i]`: a bar starts in row i. With `trace` the path is found too; else only `v` is, and
+/// `bar[i]`: a bar starts in row i; with none set there are no jumps. `ends`: the cost per frame
+/// left out at the start and at the end ([`END`], or more to hold an end). With `trace` the path is found too; else only `v` is, and
 /// two rows of costs are all that is kept.
 ///
 /// `tick` is called with a number of rows done since the last call; false from it cancels.
@@ -154,6 +164,7 @@ pub(crate) fn coarse(
     n: usize,
     m: usize,
     bar: &[bool],
+    ends: [f64; 2],
     trace: bool,
     tick: &mut dyn FnMut(usize) -> bool,
 ) -> Option<Coarse> {
@@ -204,7 +215,7 @@ pub(crate) fn coarse(
             let (mut b, mut step, mut from) = (f64::INFINITY, DIAGONAL, 0usize);
             // Equal costs: the first of these wins.
             if i == 0 || starts {
-                b = END * (i + j) as f64;
+                b = ends[0] * (i + j) as f64;
                 step = START;
             }
             if i > 0 {
@@ -254,7 +265,7 @@ pub(crate) fn coarse(
         }
         if i == n - 1 || bar[i + 1] {
             for (j, &d) in row.iter().enumerate() {
-                let v = f64::from(d) + END * (n - 1 - i) as f64 + END * (m - 1 - j) as f64;
+                let v = f64::from(d) + ends[1] * (n - 1 - i) as f64 + ends[1] * (m - 1 - j) as f64;
                 if v < end_cost {
                     end_cost = v;
                     end_i = i;
@@ -372,8 +383,26 @@ mod tests {
         let (x, y) = (features(x), features(y));
         let bar: Vec<bool> = (0..x.frames).map(|i| i % 4 == 0).collect();
         let costs = Costs::new(&x, &y, 0.5);
-        let traced = coarse(&costs, x.frames, y.frames, &bar, true, &mut |_| true).unwrap();
-        let score = coarse(&costs, x.frames, y.frames, &bar, false, &mut |_| true).unwrap();
+        let traced = coarse(
+            &costs,
+            x.frames,
+            y.frames,
+            &bar,
+            [END; 2],
+            true,
+            &mut |_| true,
+        )
+        .unwrap();
+        let score = coarse(
+            &costs,
+            x.frames,
+            y.frames,
+            &bar,
+            [END; 2],
+            false,
+            &mut |_| true,
+        )
+        .unwrap();
         assert_eq!(traced.v, score.v);
         assert!(score.path.is_empty());
         traced
@@ -436,10 +465,18 @@ mod tests {
         let x = features(&vec![0; 200]);
         let costs = Costs::new(&x, &x, 0.5);
         let mut calls = Vec::new();
-        let got = coarse(&costs, 200, 200, &[false; 200], true, &mut |rows| {
-            calls.push(rows);
-            calls.len() < 3
-        });
+        let got = coarse(
+            &costs,
+            200,
+            200,
+            &[false; 200],
+            [END; 2],
+            true,
+            &mut |rows| {
+                calls.push(rows);
+                calls.len() < 3
+            },
+        );
         assert!(got.is_none());
         assert_eq!(calls, [0, 64, 64]);
     }

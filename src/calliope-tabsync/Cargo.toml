@@ -31,3 +31,7 @@ required-features = ["synth"]
 name = "align"
 # It has its own test.
 test = true
+
+[[test]]
+name = "red"
+required-features = ["synth"]

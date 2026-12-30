@@ -59,7 +59,7 @@ pub(crate) fn bar_times(
 
 /// A straight line through the path two beats before and after the bar line, by least squares and
 /// then three times with less weight for points far from it: its value at the bar line.
-fn line_time(line: Line, piece: &Piece) -> f64 {
+pub(crate) fn line_time(line: Line, piece: &Piece) -> f64 {
     // Both ends count: without the allowance the rounding of the beat would decide about a point
     // that is exactly two beats away.
     let reach = BEATS * line.beat + 1e-9;
@@ -124,6 +124,16 @@ fn paces(times: &[Option<f64>], end: f64, lines: &[Line]) -> Vec<Option<f64>> {
             Some((next? - times[q]?) / (lines[q + 1].time - lines[q].time))
         })
         .collect()
+}
+
+/// The median audio length / tab length of a bar; 1 when none can be told.
+pub(crate) fn median_pace(times: &[Option<f64>], end: f64, lines: &[Line]) -> f64 {
+    let median = median_or_one(paces(times, end, lines).into_iter().flatten().collect());
+    if median.is_finite() && median > 0.0 {
+        median
+    } else {
+        1.0
+    }
 }
 
 /// Bars that last [`LONG`] times their normal length (tab length x median pace) or more: the bar,

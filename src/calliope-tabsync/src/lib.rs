@@ -7,6 +7,8 @@ mod coarse;
 pub mod events;
 pub mod features;
 mod fine;
+mod judge;
+mod points;
 mod stft;
 #[cfg(feature = "synth")]
 pub mod synth;
@@ -16,4 +18,6 @@ pub use events::{check, Group, Lane, Tab, TabEvents, TICKS_PER_QUARTER};
 pub use features::{
     tab_features, AddError, AudioFeatures, Cancelled, Features, Pitched, COARSE_STEP, PITCHED,
 };
+pub use judge::{heard, Doubt, LaneHeard};
+pub use points::{rematch, PointError};
 pub use stft::FPS;

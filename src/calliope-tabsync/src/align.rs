@@ -1,15 +1,17 @@
 //! The whole matching: which tempo, which key, whether the tab fits at all, and the time of
 //! every bar.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::bars::{self, Line};
-use crate::coarse::{coarse, Coarse, Costs};
+use crate::coarse::{coarse, Coarse, Costs, END};
 use crate::events::{Tab, TICKS_PER_QUARTER};
 use crate::features::{tab_features, AudioFeatures, Features, COARSE_STEP};
 use crate::fine::{fine, interp};
+use crate::judge::{self, Doubt};
 use crate::stft::FPS;
 
 /// Tempo factors tried.
@@ -22,9 +24,11 @@ const SHIFTS: std::ops::RangeInclusive<i32> = -6..=5;
 const COVERAGE: f64 = 0.5;
 /// Worker threads for the tempo and key runs, the caller's one of them.
 const THREADS: usize = 2;
-/// Parts of the progress: all tempo runs, the other keys, the path of the winning key, and the
-/// fine pass with the bar times.
-const UNITS: f64 = (STARTS.len() * TRIES) as f64 + 11.0 + 1.0 + 3.0;
+/// Parts of the progress: all tempo runs, the other keys, the path of the winning key, the fine
+/// pass with the bar times, and the red notes.
+const UNITS: f64 = (STARTS.len() * TRIES) as f64 + 11.0 + 1.0 + 3.0 + 1.5;
+/// Tempo factors beyond these are not taken.
+pub(crate) const TEMPO: (f64, f64) = (0.4, 2.5);
 
 /// How the matching is watched and stopped.
 pub struct Progress<'a> {
@@ -79,6 +83,13 @@ pub struct Alignment {
     pub fit: Fit,
     /// Fewer than two pitched groups and no drums could be compared: worth checking by ear.
     pub weak: bool,
+    /// Played bars whose notes are all red, in every lane, and the rule that says so.
+    pub doubtful: BTreeMap<usize, Doubt>,
+    /// Chords that are not heard, red in their lane only: lane and tick of
+    /// [`TabEvents`](crate::TabEvents), sorted.
+    pub unheard: Vec<(u32, u32)>,
+    /// Points set by hand with [`rematch`](crate::rematch): played bar, and where it starts in ms.
+    pub points: BTreeMap<usize, u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,15 +113,30 @@ impl fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 /// Progress in [`UNITS`], shared by the threads.
-struct Meter<'a> {
+pub(crate) struct Meter<'a> {
     progress: &'a Progress<'a>,
     /// Units done, and the last fraction reported.
     done: Mutex<(f64, f64)>,
 }
 
-impl Meter<'_> {
+impl<'a> Meter<'a> {
+    pub(crate) fn new(progress: &'a Progress<'a>) -> Meter<'a> {
+        Meter {
+            progress,
+            done: Mutex::new((0.0, 0.0)),
+        }
+    }
+
+    pub(crate) fn cancel(&self) -> &'a AtomicBool {
+        self.progress.cancel
+    }
+
+    pub(crate) fn finish(&self) -> bool {
+        self.add(UNITS)
+    }
+
     /// Adds the units; false when cancelled.
-    fn add(&self, units: f64) -> bool {
+    pub(crate) fn add(&self, units: f64) -> bool {
         let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
         done.0 += units;
         let fraction = (done.0 / UNITS).min(1.0);
@@ -154,23 +180,23 @@ fn parallel<T: Send>(
 }
 
 /// What every run shares.
-struct Matching<'a> {
-    tab: &'a Tab,
+pub(crate) struct Matching<'a> {
+    pub(crate) tab: &'a Tab,
     /// The recording's coarse frames.
-    audio: Features,
-    meter: Meter<'a>,
+    pub(crate) audio: Features,
+    pub(crate) meter: Meter<'a>,
 }
 
 /// A coarse run at one tempo and key.
-struct Run {
+pub(crate) struct Run {
     tempo: f64,
-    coarse: Coarse,
+    pub(crate) coarse: Coarse,
     /// Audio length / tab length per bar, in the middle.
     pace: f64,
 }
 
 impl Matching<'_> {
-    fn features(&self, tempo: f64, shift: i32) -> Result<Features, Refusal> {
+    pub(crate) fn features(&self, tempo: f64, shift: i32) -> Result<Features, Refusal> {
         tab_features(self.tab, tempo, shift, self.meter.progress.cancel)
             .map_err(|_| Refusal::Cancelled)
     }
@@ -186,7 +212,13 @@ impl Matching<'_> {
 
     /// `None` when the tab is too short at this tempo to make a frame. `units`: its share of
     /// the progress.
-    fn run(&self, tempo: f64, shift: i32, trace: bool, units: f64) -> Result<Option<Run>, Refusal> {
+    pub(crate) fn run(
+        &self,
+        tempo: f64,
+        shift: i32,
+        trace: bool,
+        units: f64,
+    ) -> Result<Option<Run>, Refusal> {
         let x = self.features(tempo, shift)?.packed(COARSE_STEP);
         let (n, m) = (x.frames, self.audio.frames);
         if n == 0 {
@@ -203,7 +235,7 @@ impl Matching<'_> {
         }
         let costs = Costs::new(&x, &self.audio, 0.5);
         let mut done = 0;
-        let coarse = coarse(&costs, n, m, &bar, trace, &mut |more| {
+        let coarse = coarse(&costs, n, m, &bar, [END; 2], trace, &mut |more| {
             done += more;
             self.meter.add(units * more as f64 / n as f64)
         })
@@ -228,7 +260,7 @@ impl Matching<'_> {
             if (r.pace - 1.0).abs() < 0.03 {
                 break;
             }
-            let tempo = (r.tempo / r.pace).clamp(0.4, 2.5);
+            let tempo = (r.tempo / r.pace).clamp(TEMPO.0, TEMPO.1);
             run = self.run(tempo, 0, true, 1.0)?;
             used += 1;
         }
@@ -237,6 +269,76 @@ impl Matching<'_> {
         }
         Ok(run)
     }
+}
+
+/// The bar lines on the tab's own time at `tempo`: the start of every bar, then the end of the
+/// last one. `frames`: the tab's fine frames at that tempo.
+pub(crate) fn lines(tab: &Tab, tempo: f64, frames: usize) -> Vec<Line> {
+    let rows = (frames / COARSE_STEP).max(1);
+    tab.bars()
+        .iter()
+        // Each bar's start with its tempo, then the end of the last one with the tempo there.
+        .map(|b| (b[0], b[0]))
+        .chain(tab.bars().last().map(|b| (b[1], b[1] - 1)))
+        .map(|(tick, beat_at)| {
+            let time = tab.seconds(tick) / tempo;
+            let per_tick = tab.seconds(beat_at + 1) - tab.seconds(beat_at);
+            Line {
+                time,
+                row: row_of(time, rows),
+                beat: per_tick * f64::from(TICKS_PER_QUARTER) / tempo,
+            }
+        })
+        .collect()
+}
+
+/// Whether the drum stem is to help placing the bars: a tab without drums that says little.
+pub(crate) fn drums_help(x: &Features, y: &Features, audio: &AudioFeatures) -> bool {
+    let pitched = (0..3)
+        .filter(|&g| x.pitched[g].is_some() && y.pitched[g].is_some())
+        .count();
+    x.drums.is_none() && pitched < 2 && !audio.is_full_audio()
+}
+
+/// Where the bars are.
+pub(crate) struct Placed {
+    pub(crate) bars: Vec<Option<f64>>,
+    pub(crate) end: f64,
+}
+
+/// The fine pass along the coarse `path` and the bar times from it. `x`, `y`: the fine frames of
+/// tab (at `tempo`) and audio.
+pub(crate) fn place(
+    matching: &Matching,
+    audio: &AudioFeatures,
+    (x, y): (&Features, &Features),
+    tempo: f64,
+    coarse: &Coarse,
+) -> Result<Placed, Refusal> {
+    let rows: usize = coarse.path.windows(2).filter(|w| w[0].i != w[1].i).count() + 1;
+    let mut done = 0;
+    let pieces = fine(x, y, &coarse.path, &mut |more| {
+        done += more;
+        let all = (rows * COARSE_STEP) as f64;
+        matching.meter.add(2.0 * more as f64 / all)
+    })
+    .ok_or(Refusal::Cancelled)?;
+
+    let lines = lines(matching.tab, tempo, x.frames);
+    let length = y.frames as f64 / f64::from(FPS);
+    let cancel = matching.meter.cancel();
+    let (mut times, mut end) =
+        bars::bar_times(&lines, &pieces, length, &|| !cancel.load(Ordering::Relaxed))
+            .ok_or(Refusal::Cancelled)?;
+
+    if drums_help(x, y, audio) {
+        if let Some(d) = &y.drums {
+            bars::drum_fit(&mut times, d);
+            let last = times.iter().rev().find_map(|&t| t).unwrap_or(0.0);
+            end = end.max(last);
+        }
+    }
+    Ok(Placed { bars: times, end })
 }
 
 /// The coarse row of a time on the tab.
@@ -295,10 +397,7 @@ pub fn align(tab: &Tab, audio: &AudioFeatures, progress: &Progress) -> Result<Al
     let matching = Matching {
         tab,
         audio: recording.packed(COARSE_STEP),
-        meter: Meter {
-            progress,
-            done: Mutex::new((0.0, 0.0)),
-        },
+        meter: Meter::new(progress),
     };
     if !matching.meter.add(0.0) {
         return Err(Refusal::Cancelled);
@@ -375,62 +474,21 @@ pub fn align(tab: &Tab, audio: &AudioFeatures, progress: &Progress) -> Result<Al
     let tempo = chosen.tempo;
     let x = matching.features(tempo, shift)?.packed(1);
     let y = recording.packed(1);
-    let n = (x.frames / COARSE_STEP).max(1);
-    let rows: usize = chosen
-        .coarse
-        .path
-        .windows(2)
-        .filter(|w| w[0].i != w[1].i)
-        .count()
-        + 1;
-    let mut done = 0;
-    let pieces = fine(&x, &y, &chosen.coarse.path, &mut |more| {
-        done += more;
-        let all = (rows * COARSE_STEP) as f64;
-        matching.meter.add(2.0 * more as f64 / all)
-    })
-    .ok_or(Refusal::Cancelled)?;
-
-    let lines: Vec<Line> = tab
-        .bars()
-        .iter()
-        // Each bar's start with its tempo, then the end of the last one with the tempo there.
-        .map(|b| (b[0], b[0]))
-        .chain(tab.bars().last().map(|b| (b[1], b[1] - 1)))
-        .map(|(tick, beat_at)| {
-            let time = tab.seconds(tick) / tempo;
-            let per_tick = tab.seconds(beat_at + 1) - tab.seconds(beat_at);
-            Line {
-                time,
-                row: row_of(time, n),
-                beat: per_tick * f64::from(TICKS_PER_QUARTER) / tempo,
-            }
-        })
-        .collect();
-    let length = y.frames as f64 / f64::from(FPS);
-    let cancel = progress.cancel;
-    let (mut times, mut end) =
-        bars::bar_times(&lines, &pieces, length, &|| !cancel.load(Ordering::Relaxed))
-            .ok_or(Refusal::Cancelled)?;
-
-    // A tab without drums that says little: the drum stem helps to place the bars.
-    if !tab_has_drums && pitched < 2 && !audio.is_full_audio() {
-        if let Some(d) = &y.drums {
-            bars::drum_fit(&mut times, d);
-            let last = times.iter().rev().find_map(|&t| t).unwrap_or(0.0);
-            end = end.max(last);
-        }
-    }
-    let holes = bars::holes(&times, end, &lines);
-    if !matching.meter.add(UNITS) {
-        return Err(Refusal::Cancelled);
-    }
-
-    Ok(Alignment {
+    let Placed { bars: times, end } = place(&matching, audio, (&x, &y), tempo, &chosen.coarse)?;
+    let lines = lines(tab, tempo, x.frames);
+    let mut out = Alignment {
+        holes: bars::holes(&times, end, &lines),
         bars: times,
         end,
-        holes,
         fit,
         weak: pitched < 2 && !drums,
-    })
+        doubtful: BTreeMap::new(),
+        unheard: Vec::new(),
+        points: BTreeMap::new(),
+    };
+    judge::mark(tab, audio, (&x, &y), &mut out, progress.cancel).ok_or(Refusal::Cancelled)?;
+    if !matching.meter.finish() {
+        return Err(Refusal::Cancelled);
+    }
+    Ok(out)
 }

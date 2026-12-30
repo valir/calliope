@@ -58,6 +58,12 @@ fn band(path: &[Step], rows: std::ops::Range<usize>, from: usize, to: usize) -> 
             ]
         })
         .collect();
+    join(&mut out);
+    out
+}
+
+/// Makes the band's limits rise and each row reachable from the one above.
+fn join(out: &mut [[usize; 2]]) {
     let mut least = usize::MAX;
     for r in out.iter_mut().rev() {
         least = least.min(r[0]);
@@ -65,14 +71,46 @@ fn band(path: &[Step], rows: std::ops::Range<usize>, from: usize, to: usize) -> 
     }
     let mut most = 0;
     let mut before = usize::MAX;
-    for r in &mut out {
+    for r in out {
         most = most.max(r[1]);
         // Each row can be reached from the one above, whatever the coarse path did.
         r[0] = r[0].min(before);
         r[1] = most.max(r[0] + 2);
         before = r[1];
     }
-    out
+}
+
+/// The fine path of one stretch without jumps: the tab frames `rows` against the audio frames
+/// `audio` (both at least 2), around the coarse `path` (counted from the first frame of each).
+/// `held`: the path starts, or ends, at that end of the audio.
+pub(crate) fn held(
+    costs: &Costs,
+    path: &[Step],
+    rows: std::ops::Range<usize>,
+    audio: std::ops::Range<usize>,
+    held: [bool; 2],
+    tick: &mut dyn FnMut(usize) -> bool,
+) -> Option<Piece> {
+    let (from, to) = (audio.start, audio.end);
+    let (r0, r1) = (rows.start, rows.end);
+    let mut band = band(path, rows, from, to);
+    if let (true, Some(first)) = (held[0], band.first_mut()) {
+        *first = [from, from + 2];
+    }
+    if let (true, Some(last)) = (held[1], band.last_mut()) {
+        *last = [to - 2, to];
+    }
+    join(&mut band);
+    for r in &mut band {
+        *r = [r[0] - from, r[1] - from];
+    }
+    let points = warp(costs, r0, from, to - from, &band, tick)?;
+    let fps = f64::from(FPS);
+    Some(Piece {
+        rows: (r0 / COARSE_STEP, (r1 - 1) / COARSE_STEP),
+        tab: points.iter().map(|p| (p.0 + r0) as f64 / fps).collect(),
+        audio: points.iter().map(|p| (p.1 + from) as f64 / fps).collect(),
+    })
 }
 
 /// Banded warping of the tab frames `rows` against the audio frames from `offset` on (`band`
