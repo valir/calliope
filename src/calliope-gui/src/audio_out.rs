@@ -5,9 +5,10 @@
 
 #![allow(dead_code)] // used by the editor session (task 7) and the tests
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,91 @@ pub trait OutputBackend: Send + Sync {
 pub trait OutputHandle: Send {
     /// A device failure that happened after opening, if any.
     fn error(&self) -> Option<String>;
+}
+
+// -------------------------------------------------------------- block timing
+
+/// When the block being rendered is heard. It is valid only inside `render`, on the thread that
+/// renders, so that the render can publish it together with what it rendered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BlockTiming {
+    /// `now_ns` when the callback started.
+    pub at_ns: u64,
+    /// From `at_ns` until the end of the block has been heard.
+    pub ahead_ns: u64,
+}
+
+/// A longer way to the speaker is taken for a wrong timestamp.
+const MAX_AHEAD: Duration = Duration::from_millis(500);
+/// Callbacks in a row with a believable timestamp before one is used, so that a device whose
+/// timestamps come and go does not make the heard position jump to and fro.
+const TRUSTED_AFTER: u32 = 3;
+
+thread_local! {
+    static BLOCK: Cell<Option<BlockTiming>> = const { Cell::new(None) };
+    #[cfg(test)]
+    static FROZEN_NS: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Nanoseconds on the monotonic clock. A backend with timestamps calls it once before its stream
+/// starts, so that in the callback it only reads the clock (vDSO, no system call on Linux).
+pub(crate) fn now_ns() -> u64 {
+    #[cfg(test)]
+    if let Some(ns) = FROZEN_NS.get() {
+        return ns;
+    }
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_nanos() as u64
+}
+
+/// Stops the clock of this thread at `ns` (tests).
+#[cfg(test)]
+pub(crate) fn freeze_clock(ns: u64) {
+    FROZEN_NS.set(Some(ns));
+}
+
+pub(crate) fn block_timing() -> Option<BlockTiming> {
+    BLOCK.get()
+}
+
+pub(crate) fn with_timing<R>(timing: Option<BlockTiming>, f: impl FnOnce() -> R) -> R {
+    BLOCK.set(timing);
+    let r = f();
+    BLOCK.set(None);
+    r
+}
+
+/// Judges the timestamps of one stream.
+#[derive(Default)]
+struct Stamps {
+    last: Option<cpal::StreamInstant>,
+    good: u32,
+}
+
+impl Stamps {
+    /// How long after the callback the block of length `block` starts to be heard; `None` when
+    /// the timestamps cannot be believed (zero, backwards, too far ahead).
+    fn delay(
+        &mut self,
+        callback: cpal::StreamInstant,
+        playback: cpal::StreamInstant,
+        block: Duration,
+    ) -> Option<Duration> {
+        let forwards = self.last.is_none_or(|last| callback >= last);
+        self.last = Some(callback);
+        let delay = playback.checked_duration_since(callback).filter(|d| {
+            forwards && !d.is_zero() && d.checked_add(block).is_some_and(|a| a <= MAX_AHEAD)
+        });
+        self.good = match delay {
+            Some(_) => self.good.saturating_add(1),
+            None => 0,
+        };
+        delay.filter(|_| self.good >= TRUSTED_AFTER)
+    }
+}
+
+fn frames_duration(frames: usize, rate: u32) -> Duration {
+    Duration::from_nanos((frames as u64).saturating_mul(1_000_000_000) / u64::from(rate.max(1)))
 }
 
 fn log_open(name: &str, rate: u32) {
@@ -191,6 +277,8 @@ impl OutputBackend for CpalBackend {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let err_slot = error.clone();
+        // Sets the clock's origin before the callback runs.
+        now_ns();
         // The cpal::Stream is !Send: it is created, kept and dropped on this thread.
         let thread = std::thread::spawn(move || {
             match build_stream(sample_rate, render, err_slot) {
@@ -282,18 +370,26 @@ fn build_stream(
 const MAX_BLOCK_FRAMES: usize = 8192;
 
 /// One device callback: renders through the fixed `scratch` in chunks (the device may ask
-/// for more frames than it holds), so the callback never allocates.
+/// for more frames than it holds), so the callback never allocates. `heard` is the callback's
+/// time (`now_ns`), the delay until its block starts to be heard, and the sample rate.
 fn fill_device<T: SizedSample + FromSample<f32>>(
     data: &mut [T],
     channels: usize,
     scratch: &mut [f32],
     render: &mut RenderFn,
+    heard: Option<(u64, Duration, u32)>,
 ) {
+    let mut done = 0;
     for part in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
         let frames = part.len() / channels;
         let block = &mut scratch[..frames * 2];
         block.fill(0.0);
-        render(block);
+        done += frames;
+        let timing = heard.map(|(at_ns, delay, rate)| BlockTiming {
+            at_ns,
+            ahead_ns: (delay + frames_duration(done, rate)).as_nanos() as u64,
+        });
+        with_timing(timing, || render(block));
         for (out, src) in part.chunks_mut(channels).zip(block.chunks(2)) {
             if channels == 1 {
                 out[0] = T::from_sample((src[0] + src[1]) * 0.5);
@@ -318,11 +414,21 @@ where
     T: SizedSample + FromSample<f32>,
 {
     let channels = config.channels as usize;
+    let rate = config.sample_rate;
+    let mut stamps = Stamps::default();
     let mut scratch = vec![0.0f32; MAX_BLOCK_FRAMES * 2];
     device
         .build_output_stream(
             config,
-            move |data: &mut [T], _| fill_device(data, channels, &mut scratch, &mut render),
+            move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+                let at_ns = now_ns();
+                let ts = info.timestamp();
+                let block = frames_duration(data.len() / channels.max(1), rate);
+                let heard = stamps
+                    .delay(ts.callback, ts.playback, block)
+                    .map(|delay| (at_ns, delay, rate));
+                fill_device(data, channels, &mut scratch, &mut render, heard);
+            },
             on_err,
             None,
         )
@@ -337,6 +443,7 @@ where
 pub struct ManualBackend {
     render: Arc<Mutex<Option<RenderFn>>>,
     error: Arc<Mutex<Option<String>>>,
+    ahead: Arc<Mutex<Option<Duration>>>,
 }
 
 struct ManualHandle {
@@ -356,10 +463,20 @@ impl ManualBackend {
     /// Renders `frames` stereo frames (zeros when no stream is open).
     pub fn pull(&self, frames: usize) -> Vec<f32> {
         let mut out = vec![0.0f32; frames * 2];
+        let timing = self.ahead.lock().unwrap().map(|ahead| BlockTiming {
+            at_ns: now_ns(),
+            ahead_ns: ahead.as_nanos() as u64,
+        });
         if let Some(r) = self.render.lock().unwrap().as_mut() {
-            r(&mut out);
+            with_timing(timing, || r(&mut out));
         }
         out
+    }
+
+    /// Simulates a device with timestamps: the end of each following pull is heard `ahead`
+    /// after it. `None` (the default): no timestamps.
+    pub fn set_ahead(&self, ahead: Option<Duration>) {
+        *self.ahead.lock().unwrap() = ahead;
     }
 
     /// Simulates a device failure for `handle.error()`.
@@ -418,7 +535,7 @@ mod tests {
         });
         let frames = MAX_BLOCK_FRAMES * 2 + 100;
         let mut data = vec![0.0f32; frames * 3]; // three device channels
-        fill_device(&mut data, 3, &mut scratch, &mut render);
+        fill_device(&mut data, 3, &mut scratch, &mut render, None);
         sizes.extend(seen.lock().unwrap().iter().copied());
         assert_eq!(sizes, vec![MAX_BLOCK_FRAMES, MAX_BLOCK_FRAMES, 100]);
         assert_eq!(
@@ -429,6 +546,57 @@ mod tests {
         for (i, f) in data.chunks(3).enumerate() {
             assert_eq!(f, [(i + 1) as f32, -((i + 1) as f32), 0.0]);
         }
+    }
+
+    #[test]
+    fn stamps_are_used_only_when_believable() {
+        let at = |ms: u64| cpal::StreamInstant::new(ms / 1000, (ms % 1000) as u32 * 1_000_000);
+        let block = Duration::from_millis(10);
+        let ms = Duration::from_millis;
+        let mut s = Stamps::default();
+        let mut feed = |callback: u64, playback: u64| s.delay(at(callback), at(playback), block);
+        assert_eq!(feed(10, 80), None); // not trusted yet
+        assert_eq!(feed(20, 90), None);
+        assert_eq!(feed(30, 100), Some(ms(70)));
+        assert_eq!(feed(30, 110), Some(ms(80))); // the same instant again is fine
+        for (callback, playback) in [
+            (40, 40),      // no delay
+            (50, 0),       // no playback time
+            (60, 30),      // playback before the callback
+            (70, 100_000), // absurd
+            (80, 571),     // 1 ms over the limit with the block
+            (5, 75),       // the clock went backwards
+        ] {
+            assert_eq!(feed(callback, playback), None, "{callback} {playback}");
+            let t = callback + 100;
+            assert_eq!(feed(t, t + 70), None, "one good stamp is not enough");
+            assert_eq!(feed(t + 1, t + 71), None);
+            assert_eq!(feed(t + 2, t + 72), Some(ms(70)));
+        }
+        assert_eq!(feed(1000, 1490), Some(ms(490))); // at the limit
+        let mut zero = Stamps::default();
+        for _ in 0..10 {
+            assert_eq!(zero.delay(at(0), at(0), block), None);
+        }
+    }
+
+    #[test]
+    fn render_sees_the_timing_of_its_chunk_and_none_outside() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let mut render: RenderFn = Box::new(move |_| s.lock().unwrap().push(block_timing()));
+        let mut scratch = vec![0.0f32; MAX_BLOCK_FRAMES * 2];
+        let mut data = vec![0.0f32; (MAX_BLOCK_FRAMES + 800) * 2];
+        let heard = Some((7, Duration::from_millis(50), 8000));
+        fill_device(&mut data, 2, &mut scratch, &mut render, heard);
+        let timing = |ahead_ms: u64| {
+            Some(BlockTiming {
+                at_ns: 7,
+                ahead_ns: ahead_ms * 1_000_000,
+            })
+        };
+        assert_eq!(*seen.lock().unwrap(), [timing(1074), timing(1174)]);
+        assert_eq!(block_timing(), None);
     }
 
     #[test]

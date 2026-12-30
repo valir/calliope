@@ -3599,3 +3599,298 @@ fn loop_take_is_the_current_loop_of_the_selected_source() {
         "no player session for nope"
     );
 }
+
+// ------------------------------------------------------------- heard position
+
+use crate::audio_out::{freeze_clock, BlockTiming};
+
+const CLOCK: u64 = 5_000_000_000;
+
+/// With Tempo open on a device that is 80 ms from the speaker (block included), clock stopped.
+fn with_clock() -> (
+    tempfile::TempDir,
+    OpenSpec,
+    PlayerManager,
+    ManualBackend,
+    Instant,
+) {
+    let (t, spec, mut m, b, _e, _pcm) = with_tempo();
+    freeze_clock(CLOCK);
+    b.set_ahead(Some(ms(80)));
+    let t0 = Instant::now();
+    quiet(&mut m, &spec.id, t0);
+    (t, spec, m, b, t0)
+}
+
+fn transport(m: &PlayerManager, id: &str) -> PlayerTransport {
+    m.snapshot(id).unwrap().transport
+}
+
+/// (position, heard), both in song ms.
+fn position_and_heard(m: &PlayerManager, id: &str) -> (f64, f64) {
+    let frames = m.session.as_ref().unwrap().pos();
+    (
+        frames as f64 * 1000.0 / RATE as f64,
+        transport(m, id).heard_ms,
+    )
+}
+
+fn assert_behind(m: &PlayerManager, id: &str, want_ms: f64) {
+    let (pos, heard) = position_and_heard(m, id);
+    assert!(
+        (pos - heard - want_ms).abs() < 0.1,
+        "position {pos} heard {heard}, want {want_ms} behind"
+    );
+}
+
+fn assert_heard(m: &PlayerManager, id: &str, want_ms: f64) {
+    let heard = transport(m, id).heard_ms;
+    assert!(
+        (heard - want_ms).abs() < 0.1,
+        "heard {heard}, want {want_ms}"
+    );
+}
+
+#[test]
+fn heard_is_behind_by_the_delay_times_the_speed() {
+    for (pct, behind) in [(100, 80.0), (50, 40.0), (25, 20.0), (200, 160.0)] {
+        let (_t, spec, mut m, b, t0) = with_clock();
+        m.speed(&spec.id, SpeedAction::Set(pct), t0).unwrap();
+        m.play(&spec.id, t0).unwrap();
+        for _ in 0..50 {
+            b.pull(441); // 1 s of output
+        }
+        assert_behind(&m, &spec.id, behind);
+        // the clock runs on after the callback: less and less is still on the way
+        freeze_clock(CLOCK + 30_000_000);
+        assert_behind(&m, &spec.id, behind * 50.0 / 80.0);
+        freeze_clock(CLOCK + 10_000_000_000);
+        assert_behind(&m, &spec.id, 0.0);
+    }
+}
+
+#[test]
+fn heard_is_the_position_without_a_clock_paused_silent_and_counting_in() {
+    let (_t, spec, mut m, b, t0) = with_clock();
+    let equal = |m: &PlayerManager| assert_behind(m, &spec.id, 0.0);
+    equal(&m); // never played
+    b.set_ahead(None);
+    m.play(&spec.id, t0).unwrap();
+    b.pull(RATE);
+    equal(&m); // no timestamps
+    b.set_ahead(Some(ms(80)));
+    b.pull(441);
+    assert_behind(&m, &spec.id, 80.0);
+    m.seek(&spec.id, 3000, t0).unwrap();
+    equal(&m); // the scrub silence, before the callback has seen the seek
+    b.pull(441);
+    equal(&m); // and after
+    m.tick(t0 + ms(400));
+    b.pull(441);
+    assert_heard(&m, &spec.id, 3000.0); // resumed: not before the target
+    b.pull(RATE);
+    assert_behind(&m, &spec.id, 80.0);
+    m.pause(&spec.id, t0).unwrap();
+    equal(&m); // paused, before the callback
+    b.pull(441);
+    equal(&m);
+    // loop-2 counts in
+    m.loop_action(&spec.id, LoopAction::Select(1), t0).unwrap();
+    m.loop_action(&spec.id, LoopAction::Play, t0).unwrap();
+    equal(&m);
+    b.pull(RATE);
+    assert!(transport(&m, &spec.id).counting_in);
+    equal(&m);
+}
+
+#[test]
+fn heard_never_lies_before_the_target_of_a_jump() {
+    let (_t, spec, mut m, b, t0) = with_clock();
+    b.set_ahead(Some(ms(300)));
+    m.play(&spec.id, t0).unwrap();
+    assert_heard(&m, &spec.id, 4000.0); // the saved position
+    b.pull(RATE);
+    for (target, via_skip) in [(8000.0, false), (2000.0, true)] {
+        if via_skip {
+            let at = transport(&m, &spec.id).position_ms as i64;
+            m.skip(&spec.id, target as i64 - at, t0).unwrap();
+        } else {
+            m.jump_to(&spec.id, target, false, t0).unwrap();
+        }
+        assert_heard(&m, &spec.id, target); // the callback has not seen it yet
+        b.pull(2205); // 100 ms
+        assert_heard(&m, &spec.id, target); // still on the way
+        b.pull(RATE);
+        assert_behind(&m, &spec.id, 300.0);
+    }
+}
+
+#[test]
+fn heard_goes_to_the_loop_end_after_a_wrap() {
+    for (pct, behind) in [(100, 80.0), (50, 40.0), (150, 120.0)] {
+        let (_t, spec, mut m, b, t0) = with_clock();
+        m.speed(&spec.id, SpeedAction::Set(pct), t0).unwrap();
+        m.loop_action(&spec.id, LoopAction::Play, t0).unwrap();
+        assert_heard(&m, &spec.id, 2500.0);
+        // until the position has just wrapped
+        let mut pulls = 0;
+        while wraps(&m) == 0 {
+            b.pull(441);
+            pulls += 1;
+            assert!(pulls < 1000);
+            let heard = transport(&m, &spec.id).heard_ms;
+            assert!((2500.0..6500.0).contains(&heard), "{pct} %: {heard}");
+        }
+        let (pos, heard) = position_and_heard(&m, &spec.id);
+        assert!(pos < 2500.0 + behind, "{pos}");
+        let want = 6500.0 - (behind - (pos - 2500.0));
+        assert!(
+            (heard - want).abs() < 1.0,
+            "{pct} %: heard {heard} want {want}"
+        );
+    }
+}
+
+#[test]
+fn heard_stays_in_a_loop_shorter_than_the_delay() {
+    let (_t, spec, mut m, b, t0) = with_clock();
+    b.set_ahead(Some(ms(400)));
+    // the loop starts at 2500 ms (tick 64); five ticks of 31.25 ms
+    let end = Boundary::Tick { tick: 69 };
+    m.loop_action(&spec.id, LoopAction::Set(Mark::End, end), t0)
+        .unwrap();
+    let l = m.loop_action(&spec.id, LoopAction::Play, t0).unwrap().loops[0].clone();
+    let len = l.end_ms.unwrap() - l.start_ms;
+    assert!(len > 150.0 && len < 160.0, "{len}");
+    for n in 1..=100 {
+        b.pull(441); // 20 ms of a loop of about 156 ms
+        let heard = transport(&m, &spec.id).heard_ms;
+        let played = f64::from(n) * 20.0 - 400.0;
+        let want = 2500.0 + played.max(0.0) % len;
+        assert!((heard - want).abs() < 0.2, "pull {n}: {heard} want {want}");
+    }
+}
+
+#[test]
+fn heard_follows_training_passes_and_the_end_of_the_track() {
+    let (_t, spec, mut m, b, t0) = with_clock();
+    m.loop_action(
+        &spec.id,
+        LoopAction::Training(Training {
+            on: true,
+            start: 50,
+            end: 100,
+            step: 25,
+            repeats: 1,
+        }),
+        t0,
+    )
+    .unwrap();
+    m.loop_action(&spec.id, LoopAction::Play, t0).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..1500 {
+        b.pull(441);
+        let tr = transport(&m, &spec.id);
+        assert!((2500.0..6500.0).contains(&tr.heard_ms), "{}", tr.heard_ms);
+        let (pos, heard) = position_and_heard(&m, &spec.id);
+        // away from the loop's edges the distance is the delay at the pass's speed
+        if (2800.0..6400.0).contains(&pos) {
+            assert!(
+                (pos - heard - 0.8 * f64::from(tr.speed_pct)).abs() < 0.1,
+                "{pos} {heard} {}",
+                tr.speed_pct
+            );
+            if !seen.contains(&tr.speed_pct) {
+                seen.push(tr.speed_pct);
+            }
+        }
+    }
+    assert_eq!(seen, [50, 75, 100]);
+
+    let (_t, spec, mut m, b, t0) = with_clock();
+    m.play(&spec.id, t0).unwrap();
+    let end = m.snapshot(&spec.id).unwrap().duration_ms;
+    m.jump_to(&spec.id, (end - 100) as f64, false, t0).unwrap();
+    b.pull(RATE);
+    assert_behind(&m, &spec.id, 0.0); // ran out: the position
+    m.tick(t0 + ms(20));
+    assert_behind(&m, &spec.id, 0.0);
+}
+
+#[test]
+fn a_new_output_starts_from_no_clock() {
+    let (_t, spec, mut m, b, t0) = with_clock();
+    m.play(&spec.id, t0).unwrap();
+    b.pull(RATE);
+    m.leave(&spec.id, t0).unwrap();
+    m.play(&spec.id, t0).unwrap();
+    assert_behind(&m, &spec.id, 0.0);
+    b.pull(2205); // 100 ms from 5000 ms
+    assert_heard(&m, &spec.id, 5020.0);
+}
+
+#[test]
+fn heard_readers_never_see_half_of_a_render() {
+    let cell = Arc::new(HeardCell::default());
+    let of = |n: u64| Heard {
+        position: n,
+        anchor: n,
+        wrapped: n,
+        wrap_start: n,
+        wrap_end: n,
+        speed_pct: n,
+        at_ns: n,
+        ahead_ns: n,
+        running: true,
+        moves: n,
+    };
+    let writer = cell.clone();
+    let t = std::thread::spawn(move || (0..200_000).for_each(|n| writer.write(&of(n))));
+    while !t.is_finished() {
+        if let Some(h) = cell.read() {
+            let n = h.position;
+            assert!(
+                [
+                    h.anchor,
+                    h.wrapped,
+                    h.wrap_end,
+                    h.speed_pct,
+                    h.at_ns,
+                    h.moves
+                ]
+                .iter()
+                .all(|&v| v == n),
+                "{h:?}"
+            );
+        }
+    }
+    t.join().unwrap();
+}
+
+#[test]
+fn publishing_the_timing_does_not_allocate() {
+    let pcm = Arc::new(Pcm {
+        rate: 22050,
+        channels: 1,
+        frames: 22050,
+        samples: vec![100; 22050],
+    });
+    let mut en = Engine::new(pcm, 0, Arc::default());
+    en.apply(Cmd::Play { count_in: None });
+    let mut out = [0.0f32; 1024];
+    let timing = BlockTiming {
+        at_ns: 1,
+        ahead_ns: 2,
+    };
+    COUNTING.with(|c| c.set(true));
+    ALLOCS.with(|a| a.set(0));
+    crate::audio_out::with_timing(Some(timing), || {
+        for _ in 0..10 {
+            en.render(&mut out);
+        }
+    });
+    let n = ALLOCS.with(Cell::get);
+    COUNTING.with(|c| c.set(false));
+    assert_eq!(n, 0);
+    assert_eq!(en.heard.read().unwrap().ahead_ns, 2);
+}

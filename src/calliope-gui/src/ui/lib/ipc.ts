@@ -440,6 +440,9 @@ export interface PlayerTransport {
   counting_in: boolean;
   resume_pending: boolean;
   position_ms: number;
+  /** song time coming out of the speaker when the event was made; the position when paused, silent,
+   * counting in or without a usable audio clock */
+  heard_ms: number;
   loop_playing: boolean;
   /** song BPM at the position (without speed), 0 = none */
   bpm: number;

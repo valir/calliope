@@ -15,7 +15,7 @@ import type { PlayerEvent, PlayerHidden, PlayerLoop, PlayerSnapshot, PlayerTrans
 const [practice] = PLAYER_FIXTURE_TRACKS;
 const idle: PlayerTransport = {
   playing: false, counting_in: false, resume_pending: false, position_ms: 0,
-  loop_playing: false, bpm: 120, played_bpm: 120, speed_pct: 100, tempo_index: 0, training: null,
+  heard_ms: 0, loop_playing: false, bpm: 120, played_bpm: 120, speed_pct: 100, tempo_index: 0, training: null,
 };
 const training = { on: false, start: 70, end: 100, step: 5, repeats: 2 };
 const loop1: PlayerLoop = {

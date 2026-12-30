@@ -7,3 +7,4 @@ task 3 | matching | implementer (sonnet) | done; same key and verdict as the ref
 task 5 | go / no-go | implementer (sonnet), run by the orchestrator | GO (2026-12-30): against the reference 99.3 to 100 % of the bars within 20 ms in all 8 songs, key 0, 56 of 56 wrong pairs refused, 8 of 8 right ones accepted with stems and with full audio, solo tab at 146.0 to 228.1 s, 2 to 4 s per song
 task 6 | red notes and points | implementer (sonnet) | done; on the trial's 8 songs 0.68 % of 36,200 right chords red (worst lane 3.8 %), 0.17 % of 1,780 bars out of time, bars 158-181 of Only The Good Die Young: none doubtful, 3.0 % red; go/no-go numbers unchanged
 task 7 | storage of the sync | implementer (sonnet) | done
+task 9 | heard_ms | implementer (sonnet) | done; the sound card's own timestamps unproven here (no sound card)

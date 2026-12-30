@@ -13,7 +13,7 @@ import type { ExportPlan, ExportSnapshot, PlayerEvent, PlayerLoop, PlayerSnapsho
 const [practice] = PLAYER_FIXTURE_TRACKS;
 const idle: PlayerTransport = {
   playing: false, counting_in: false, resume_pending: false, position_ms: 0,
-  loop_playing: false, bpm: 0, played_bpm: 0, speed_pct: 100, tempo_index: null, training: null,
+  heard_ms: 0, loop_playing: false, bpm: 0, played_bpm: 0, speed_pct: 100, tempo_index: null, training: null,
 };
 const loop1: PlayerLoop = {
   id: 'loop-1', start: { tick: 64 }, end: { tick: 192 }, start_ms: 2000, end_ms: 10000, repeat: false, count_in: false, training: { on: false, start: 70, end: 100, step: 5, repeats: 2 },

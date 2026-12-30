@@ -14,7 +14,7 @@ const noAudio = { ...PLAYER_FIXTURE_TRACKS[2], audio: null };
 
 const idle: PlayerTransport = {
   playing: false, counting_in: false, resume_pending: false, position_ms: 0,
-  loop_playing: false, bpm: 0, played_bpm: 0, speed_pct: 100, tempo_index: null, training: null,
+  heard_ms: 0, loop_playing: false, bpm: 0, played_bpm: 0, speed_pct: 100, tempo_index: null, training: null,
 };
 const snapshot = (id: string, source = 'backing:backing'): PlayerSnapshot => ({
   id, title: 'T',

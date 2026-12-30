@@ -3,16 +3,17 @@
 //! and persists `player.json` (debounced, plus a periodic position save while playing).
 //! The engine also mixes the metronome and count-in clicks and repeats loops (plans 2.4, 2.6).
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::audio_out::{OutputBackend, OutputHandle};
+use crate::audio_out::{self, OutputBackend, OutputHandle};
 use crate::loop_cut::{self, LoopTake, EXPORT_RATE};
 use crate::metronome::{count_in_plan, section_clicks, Click, CountIn};
 use crate::player_source::{self, Pcm, Source, PEAK_BUCKETS};
@@ -109,6 +110,127 @@ pub struct Shared {
     pub speed_pct: AtomicU64,
     /// 0 = no training run, else the pass heard now plus one.
     pub pass: AtomicU64,
+}
+
+/// What one render produced and when it is heard, for `heard_ms`.
+#[derive(Debug, Default, Clone, Copy)]
+struct Heard {
+    /// Song frame at the end of the block.
+    position: u64,
+    /// Song frame where the unbroken playing started (the target of the last jump).
+    anchor: u64,
+    /// Frames of the loop repeats since `anchor`, and the bounds of the last one.
+    wrapped: u64,
+    wrap_start: u64,
+    wrap_end: u64,
+    speed_pct: u64,
+    /// The block timing; `ahead_ns` 0 = none.
+    at_ns: u64,
+    ahead_ns: u64,
+    /// Playing music: neither stopped, silent nor counting in.
+    running: bool,
+    /// Commands applied that move or stop the sound.
+    moves: u64,
+}
+
+impl Heard {
+    /// The song frame coming out of the speaker at `now_ns`; `None` without a usable clock.
+    fn frame(&self, now_ns: u64, rate: u32) -> Option<u64> {
+        if !self.running || self.ahead_ns == 0 {
+            return None;
+        }
+        let lag_ns = self
+            .ahead_ns
+            .saturating_sub(now_ns.saturating_sub(self.at_ns));
+        let back = (lag_ns as f64 * 1e-9 * f64::from(rate) * self.speed_pct as f64 / 100.0).round();
+        let back = back as u64;
+        if back >= (self.position + self.wrapped).saturating_sub(self.anchor) {
+            return Some(self.anchor); // what is heard is still from before the jump
+        }
+        let mut at = self.position as i64 - back as i64;
+        let (start, end) = (self.wrap_start as i64, self.wrap_end as i64);
+        if end > start && at < start {
+            at = start + (at - start).rem_euclid(end - start);
+        }
+        Some(at.max(0) as u64)
+    }
+}
+
+/// A seqlock around `Heard`: one writer (the engine of one output), which never waits; a reader
+/// gets the values of one render or nothing, never a mix of two.
+#[derive(Debug, Default)]
+struct HeardCell {
+    seq: AtomicU64,
+    values: [AtomicU64; 10],
+}
+
+impl HeardCell {
+    fn write(&self, h: &Heard) {
+        let seq = self.seq.load(Ordering::Relaxed);
+        self.seq.store(seq.wrapping_add(1), Ordering::Relaxed); // odd: being written
+        fence(Ordering::Release);
+        let values = [
+            h.position,
+            h.anchor,
+            h.wrapped,
+            h.wrap_start,
+            h.wrap_end,
+            h.speed_pct,
+            h.at_ns,
+            h.ahead_ns,
+            u64::from(h.running),
+            h.moves,
+        ];
+        for (slot, v) in self.values.iter().zip(values) {
+            slot.store(v, Ordering::Relaxed);
+        }
+        self.seq.store(seq.wrapping_add(2), Ordering::Release);
+    }
+
+    fn read(&self) -> Option<Heard> {
+        // the writer is inside for a few stores only; more tries are for a preempted writer
+        for _ in 0..1000 {
+            let seq = self.seq.load(Ordering::Acquire);
+            if seq.is_multiple_of(2) {
+                let mut v = [0u64; 10];
+                for (v, slot) in v.iter_mut().zip(&self.values) {
+                    *v = slot.load(Ordering::Relaxed);
+                }
+                fence(Ordering::Acquire);
+                if self.seq.load(Ordering::Relaxed) == seq {
+                    let [position, anchor, wrapped, wrap_start, wrap_end, speed_pct, at_ns, ahead_ns, running, moves] =
+                        v;
+                    return Some(Heard {
+                        position,
+                        anchor,
+                        wrapped,
+                        wrap_start,
+                        wrap_end,
+                        speed_pct,
+                        at_ns,
+                        ahead_ns,
+                        running: running != 0,
+                        moves,
+                    });
+                }
+            }
+            std::thread::yield_now();
+        }
+        None
+    }
+}
+
+/// The commands `Heard::moves` counts: after one of them, older renders say nothing about now.
+fn moves_sound(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Play { .. }
+            | Cmd::PlayLoop { .. }
+            | Cmd::Pause
+            | Cmd::Seek(_)
+            | Cmd::Jump(_)
+            | Cmd::Resume
+    )
 }
 
 struct CountState {
@@ -262,6 +384,12 @@ pub struct Engine {
     /// The crossfade runs the other way: stretch -> bypass after a speed change back to 100 %.
     to_bypass: bool,
     run: Option<Run>,
+    /// The parts of `Heard` kept from render to render, and where each render is published.
+    anchor: u64,
+    wrapped: u64,
+    wrap: (u64, u64),
+    moves: u64,
+    heard: Arc<HeardCell>,
 }
 
 impl Engine {
@@ -315,6 +443,11 @@ impl Engine {
             to_bypass: false,
             xpos: 0,
             run: None,
+            anchor: pos,
+            wrapped: 0,
+            wrap: (0, 0),
+            moves: 0,
+            heard: Arc::default(),
         }
     }
 
@@ -322,6 +455,23 @@ impl Engine {
     pub fn with_trash(mut self, trash: SyncSender<Arc<Vec<Beat>>>) -> Self {
         self.trash = Some(trash);
         self
+    }
+
+    fn with_heard(mut self, heard: Arc<HeardCell>) -> Self {
+        self.heard = heard;
+        self
+    }
+
+    /// The sound starts anew at `pos`: nothing before it is on the way to the speaker.
+    fn rebase(&mut self) {
+        self.anchor = self.pos;
+        self.wrapped = 0;
+        self.wrap = (0, 0);
+    }
+
+    fn note_wrap(&mut self, start: u64, end: u64) {
+        self.wrapped += end - start;
+        self.wrap = (start, end);
     }
 
     fn start_fade(&mut self) {
@@ -332,6 +482,7 @@ impl Engine {
         self.pos = f.min(self.pcm.frames);
         self.beat_dirty = true;
         self.voice = None;
+        self.rebase();
     }
 
     /// A discontinuity: chooses the path for the audio that follows from song frame `target`
@@ -494,10 +645,14 @@ impl Engine {
         if self.count.is_none() {
             self.start_fade();
         }
+        self.rebase();
         self.enter(self.pos);
     }
 
     pub fn apply(&mut self, cmd: Cmd) {
+        if moves_sound(&cmd) {
+            self.moves += 1;
+        }
         match cmd {
             Cmd::Play { count_in } => {
                 self.end_run();
@@ -562,6 +717,7 @@ impl Engine {
                 if self.playing {
                     self.audible = true;
                     self.start_fade();
+                    self.rebase();
                     self.enter(self.pos);
                 }
             }
@@ -764,6 +920,9 @@ impl Engine {
             EventKind::Wrap { len, pass, pct } => {
                 self.heard_pass(pass, pct);
                 self.hoff += len;
+                if let Some(l) = self.lp {
+                    self.note_wrap(l.start, l.end);
+                }
                 self.beat_dirty = true;
                 self.shared.wraps.fetch_add(1, Ordering::AcqRel);
                 false
@@ -785,6 +944,7 @@ impl Engine {
                 };
                 self.count = Some(self.wrap_count(bpm_milli, speed));
                 self.pos = start + lead;
+                self.rebase();
                 self.enter(self.pos);
                 true
             }
@@ -908,8 +1068,10 @@ impl Engine {
             self.count = l.count_in_bpm_milli.map(|b| self.wrap_count(b, self.speed));
             if self.count.is_some() {
                 self.pos = self.wrap_start(&l, l.count_in_lead);
+                self.rebase();
             }
             if self.count.is_none() {
+                self.note_wrap(l.start, l.end);
                 self.start_fade();
             }
         } else {
@@ -1015,14 +1177,14 @@ impl Engine {
         if !self.playing {
             self.count = None;
         }
-        let heard = match self.timeline.front() {
+        let heard_pct = match self.timeline.front() {
             _ if self.playing && self.run.is_some() => self.run.map_or(0, |r| u64::from(r.pct)),
             Some(e) if self.mode == Mode::Stretch && self.playing && self.audible => {
                 (e.speed * 100.0).round() as u64
             }
             _ => u64::from(self.base_pct),
         };
-        self.shared.speed_pct.store(heard, Ordering::Release);
+        self.shared.speed_pct.store(heard_pct, Ordering::Release);
         let pass = self
             .run
             .filter(|_| self.playing)
@@ -1034,6 +1196,19 @@ impl Engine {
         self.shared
             .loop_playing
             .store(self.playing && self.loop_play, Ordering::Release);
+        let timing = audio_out::block_timing();
+        self.heard.write(&Heard {
+            position: self.pos,
+            anchor: self.anchor,
+            wrapped: self.wrapped,
+            wrap_start: self.wrap.0,
+            wrap_end: self.wrap.1,
+            speed_pct: heard_pct,
+            at_ns: timing.map_or(0, |t| t.at_ns),
+            ahead_ns: timing.map_or(0, |t| t.ahead_ns),
+            running: self.playing && self.audible && self.count.is_none(),
+            moves: self.moves,
+        });
         self.shared.position.store(self.pos, Ordering::Release);
     }
 }
@@ -1046,6 +1221,10 @@ pub struct PlayerTransport {
     pub counting_in: bool,
     pub resume_pending: bool,
     pub position_ms: u64,
+    /// The song time coming out of the speaker when the state was made: behind the position by the
+    /// sound card's delay. The position (with its fraction) when paused, silent, counting in or
+    /// without a usable clock.
+    pub heard_ms: f64,
     pub loop_playing: bool,
     /// The song BPM of the section under the playhead (0 = none), not scaled by the speed.
     pub bpm: f64,
@@ -1325,6 +1504,9 @@ struct Output {
     tx: SyncSender<Cmd>,
     /// Grids the callback has replaced; dropped here, on the ticker thread.
     trash: Receiver<Arc<Vec<Beat>>>,
+    /// What this output's engine rendered last, and the moving commands sent to it.
+    heard: Arc<HeardCell>,
+    moves: Cell<u64>,
 }
 
 /// What it takes to open the device; `open` blocks and must run without the manager lock.
@@ -1344,8 +1526,10 @@ impl OutputRequest {
     pub fn open(self) -> Result<OpenedOutput, String> {
         let (tx, rx): (SyncSender<Cmd>, Receiver<Cmd>) = sync_channel(COMMANDS);
         let (trash_tx, trash) = sync_channel(TRASH);
-        let mut engine =
-            Engine::new(self.pcm.clone(), self.start, self.shared.clone()).with_trash(trash_tx);
+        let heard = Arc::new(HeardCell::default());
+        let mut engine = Engine::new(self.pcm.clone(), self.start, self.shared.clone())
+            .with_trash(trash_tx)
+            .with_heard(heard.clone());
         let handle = self.backend.open(
             self.pcm.rate,
             Box::new(move |out| {
@@ -1357,7 +1541,13 @@ impl OutputRequest {
         )?;
         Ok(OpenedOutput {
             shared: self.shared,
-            output: Output { handle, tx, trash },
+            output: Output {
+                handle,
+                tx,
+                trash,
+                heard,
+                moves: Cell::new(0),
+            },
         })
     }
 }
@@ -1450,14 +1640,35 @@ impl Session {
     fn send(&self, cmd: Cmd) {
         if let Some(o) = &self.output {
             while o.trash.try_recv().is_ok() {}
+            let moves = u64::from(moves_sound(&cmd));
             if o.tx.try_send(cmd).is_err() {
                 eprintln!("calliope: player command dropped (queue full)");
+            } else {
+                o.moves.set(o.moves.get() + moves);
             }
         }
     }
 
     fn pos_ms_f(&self) -> f64 {
-        self.pos() as f64 * 1000.0 / f64::from(self.pcm.rate.max(1))
+        self.ms_f_of(self.pos())
+    }
+
+    fn ms_f_of(&self, frames: u64) -> f64 {
+        frames as f64 * 1000.0 / f64::from(self.pcm.rate.max(1))
+    }
+
+    /// The song frame coming out of the speaker, else `position`.
+    fn heard_frame(&self, position: u64) -> u64 {
+        if !self.transport.audible() {
+            return position;
+        }
+        self.output
+            .as_ref()
+            .and_then(|o| {
+                let h = o.heard.read().filter(|h| h.moves == o.moves.get())?;
+                h.frame(audio_out::now_ns(), self.pcm.rate)
+            })
+            .map_or(position, |f| f.min(self.pcm.frames))
     }
 
     fn frame_of_ms_f(&self, ms: f64) -> u64 {
@@ -1613,7 +1824,8 @@ impl Session {
     }
 
     fn transport_state(&self) -> PlayerTransport {
-        let ms = self.ms_of(self.pos());
+        let position = self.pos();
+        let ms = self.ms_of(position);
         // The section lookup uses the exact frame time: the whole-ms `position_ms` floors below a fractional
         // section start the Start jump just landed on (a tolerance absorbs float noise on whole-frame times).
         let exact = self.pos_ms_f() + 1e-6;
@@ -1624,6 +1836,7 @@ impl Session {
             counting_in: self.shared.counting_in.load(Ordering::Acquire),
             resume_pending: self.transport.resume_pending(),
             position_ms: ms,
+            heard_ms: self.ms_f_of(self.heard_frame(position)),
             loop_playing: self.shared.loop_playing.load(Ordering::Acquire),
             bpm,
             played_bpm: bpm * f64::from(speed_pct) / 100.0,
