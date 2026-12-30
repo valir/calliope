@@ -5,9 +5,10 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import * as Popover from '$lib/components/ui/popover/index.js';
   import { Switch } from '$lib/components/ui/switch/index.js';
+  import { timeText } from '$lib/tab-follow';
   import { tab } from '$lib/tab-state.svelte';
   import {
-    cancelSync, dismissSyncMessage, follow, keyText, loadSync, setPoint, shownKey, startSync, stopFollowing,
+    cancelSync, dismissSyncMessage, drawnBars, follow, keyText, loadSync, setPoint, shownKey, startSync, stopFollowing,
     syncBlocked, syncedText, syncNote, syncReady, syncView, tabSync, WEAK_TEXT,
   } from '$lib/tab-sync.svelte';
   import AudioLinesIcon from '@lucide/svelte/icons/audio-lines';
@@ -58,11 +59,8 @@
 
   /** "bar 96 (2nd time)": the drawn bar, and which of its passes. */
   function barName(played: number): string {
-    const bars = tab.file!.events!.bars;
-    const drawn = bars[played][2];
-    const time = bars.slice(0, played + 1).filter((b) => b[2] === drawn).length;
-    const ordinal = `${time}${time % 100 >= 11 && time % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][time % 10] ?? 'th')}`;
-    return `bar ${drawn + 1}${time > 1 ? ` (${ordinal} time)` : ''}`;
+    const drawn = drawnBars();
+    return `bar ${drawn[played] + 1}${timeText(drawn, played)}`;
   }
 
   const clock = (ms: number): string =>

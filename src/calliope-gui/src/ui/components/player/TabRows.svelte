@@ -9,7 +9,7 @@
     clickBar, drawnBars, follow, going, heardMs, hintSync, lookAround, running, setPointAtBar, syncRed, syncView, tabSync,
   } from '$lib/tab-sync.svelte';
   import { TabMarks } from '$lib/tab-marks';
-  import { passOf, placeAt } from '$lib/tab-follow';
+  import { bookmarkBar, passOf, placeAt, timeText } from '$lib/tab-follow';
   import { canMoveTab, failTab, moveTab, noRoom, showAdded, shownLane, tab, tabRows } from '$lib/tab-state.svelte';
 
   const RESIZE_DELAY_MS = 100;
@@ -148,6 +148,17 @@
     void (e.shiftKey ? setPointAtBar(bar) : clickBar(bar));
   }
 
+  /** The bookmarks that have a bar in the synced tab: the drawn bar, and which of its passes. */
+  function bookmarked(): { n: number; ms: number; bar: number; time: string }[] {
+    const view = syncView();
+    if (!view || pl.trackId !== tab.trackId) return [];
+    const drawn = drawnBars();
+    return (pl.snap?.bookmarks ?? []).flatMap(({ n, ms }) => {
+      const pass = ms === null ? -1 : bookmarkBar(view.bars, view.end, view.holes, ms);
+      return pass < 0 ? [] : [{ n, ms: ms!, bar: drawn[pass], time: timeText(drawn, pass) }];
+    });
+  }
+
   function onRowPointer(row: HTMLElement, index: number, e: MouseEvent): void {
     const view = syncView();
     const bar = view ? barUnder(row, index, e) : null;
@@ -160,6 +171,7 @@
       title =
         pass < 0 ? 'This bar is not in the recording. Shift + click: it starts here.'
         : `${doubt ? 'May be out of time. ' : syncRed()?.[pass].size ? 'Not heard in the recording. ' : ''}${gone ? 'One of its repeats is not in the recording. ' : ''}Click: play from here. Shift + click: this bar starts here.`;
+      for (const mark of bookmarked()) if (mark.bar === bar) title += ` Bookmark ${mark.n}${mark.time}.`;
     }
     if (row.title !== title) row.title = title;
   }
@@ -187,7 +199,7 @@
   }
 
   /**
-   * Puts cursor, red and points where they belong. Called for every frame while the music moves; only the
+   * Puts cursor, red, points and bookmarks where they belong. Called for every frame while the music moves; only the
    * cursor's transform is written then, unless it enters another bar. `changed`: the rows or the sync are new.
    */
   function update(changed = false): void {
@@ -213,7 +225,10 @@
       if (changed || entered || red !== lastRed || !running()) paintRows(playing, ms ?? pl.transport.position_ms);
       lastRed = red;
 
-      if (changed) marks.points(rows, sheet.layout, drawnTop, Object.keys(view.points).map((p) => events.bars[Number(p)]?.[2]));
+      if (changed) {
+        marks.points(rows, sheet.layout, drawnTop, Object.keys(view.points).map((p) => events.bars[Number(p)]?.[2]));
+        marks.bookmarks(rows, sheet.layout, drawnTop, bookmarked(), sheet.zoom, sheet.width);
+      }
 
       // Zoom, size, hiding and another lane give a new layout; Play, `F` and a click ask by themselves.
       const layout = `${sheet.lane} ${sheet.width} ${sheet.zoom} ${tab.space}`;
@@ -239,9 +254,11 @@
     }
   }
 
-  // A new sync, or one that is gone, and the points.
+  // As text: a snapshot with the same bookmarks redraws nothing.
+  const bookmarkKey = $derived(pl.snap?.bookmarks.map((b) => `${b.n}:${b.ms}`).join() ?? '');
+  // A new sync, or one that is gone, the points and the bookmarks.
   $effect(() => {
-    void [syncView(), syncRed()];
+    void [syncView(), syncRed(), bookmarkKey];
     untrack(() => update(true));
   });
   // Every transport: a jump while paused, and the start of the music.

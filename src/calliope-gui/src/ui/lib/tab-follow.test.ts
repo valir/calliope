@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookmarkBar, missingPassOf, nearestBar, passOf, placeAt, pointPassOf } from './tab-follow';
+import { bookmarkBar, missingPassOf, nearestBar, passOf, placeAt, pointPassOf, timeText } from './tab-follow';
 
 // Drawn bars 0 1 2, then 1 2 again, then 3; the second pass of bar 2 is not in the recording.
 const bars = [1000, 3000, 5000, 7000, null, 9000];
@@ -60,6 +60,16 @@ describe('bookmarkBar', () => {
   it('has none without bars', () => {
     expect(bookmarkBar([], 10, {}, 5)).toBe(-1);
     expect(bookmarkBar([null, null], 10, {}, 5)).toBe(-1);
+  });
+});
+
+describe('timeText', () => {
+  it('names the later passes of a drawn bar', () => {
+    const drawn = Array<number>(23).fill(4);
+    expect([0, 1, 2, 3, 10, 11, 12, 20, 21, 22].map((pass) => timeText(drawn, pass))).toEqual(
+      ['', ...['2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd'].map((o) => ` (${o} time)`)],
+    );
+    expect(timeText([0, 1, 0], 1)).toBe('');
   });
 });
 

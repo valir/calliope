@@ -8,3 +8,4 @@ task 5 | bookmarkKey and the ? list | local (qwen4) | done; the orchestrator ada
 task 6 | state, keys and messages in the frontend | implementer (sonnet) | done
 task 10 | docs/ui.md | local (qwen4) | done
 task 7 | triangles on the waveform | implementer (sonnet) | done; a leaning mark keeps straight sides below its number
+task 8 | numbers on the synced tab | implementer (sonnet) | done; 2 px between two boxes (its style is in the commit of task 7)

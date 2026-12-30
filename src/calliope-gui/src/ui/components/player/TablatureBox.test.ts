@@ -1292,4 +1292,126 @@ describe('the synced tab', () => {
     await sleep(0);
     expect(tabRows().top).toBe(0);
   });
+
+  const numbers = () => [...document.querySelectorAll<HTMLElement>('.tab-bookmark')];
+  const numberOf = (n: number) => numbers().find((e) => e.textContent === String(n))!;
+  const bookmark = async (...list: [number, number | null][]) => {
+    pl.snap!.bookmarks = list.map(([n, ms]) => ({ n, ms })).sort((a, b) => a.n - b.n);
+    await sleep(0);
+  };
+  /** The boxes of a row from the left, as [left, right]. */
+  const spans = (row: Element) =>
+    [...row.querySelectorAll<HTMLElement>('.tab-bookmark')]
+      .map((e) => [move(e)[0], move(e)[0] + parseFloat(e.style.width)])
+      .sort((a, b) => a[0] - b[0]);
+  const expectApart = () => {
+    for (const row of rowElements()) {
+      spans(row).slice(1).forEach(([left], i) => expect(left).toBeGreaterThanOrEqual(spans(row)[i][1]));
+    }
+  };
+
+  it('puts the number of a bookmark over its bar, under the picture', async () => {
+    await open(() => ({}), 911, 620);
+    // Just before a bar line, two in one bar in the order of time, after the recording, before the first bar.
+    await bookmark([3, start(1) - 20], [7, start(2) + 100], [1, start(2) + 900], [4, null], [5, 0]);
+    expect(numbers().map((e) => e.textContent).sort()).toEqual(['1', '3', '7']);
+    expect(numberOf(3).dataset.bar).toBe(String(drawnOf(1)));
+    for (const [n, pass] of [[3, 1], [7, 2]]) {
+      const mark = numberOf(n);
+      const box = layout().barBox(drawnOf(pass))!;
+      const layer = mark.parentElement!;
+      expect(layer.className).toBe('tab-under');
+      expect(layer.nextElementSibling!.tagName).toBe('svg');
+      expect(layer.parentElement).toBe(rowElement(box.row));
+      const [x, y] = move(mark);
+      expect(x).toBeCloseTo(box.x + 14, 6);
+      expect(y).toBeCloseTo(Math.max(0, layout().staff(box.row)!.y - 17), 6);
+      expect(mark.style.width).toBe('16px');
+    }
+    expect(move(numberOf(1))[0]).toBeGreaterThanOrEqual(move(numberOf(7))[0] + 16);
+    expectApart();
+  });
+
+  it('shows a repeat on the drawn bar, and the tooltip tells the pass', async () => {
+    await open(() => ({}));
+    const { first, second } = repeat();
+    for (const [pass, name] of [[first, 'Bookmark 3.'], [second, 'Bookmark 3 (2nd time).']] as const) {
+      await bookmark([3, start(pass) + 100]);
+      const row = await onBar(first, {}, 'mouseMove');
+      expect(numbers().map((e) => e.dataset.bar)).toEqual([String(drawnOf(first))]);
+      expect(row.title).toContain(`this bar starts here. ${name}`);
+    }
+  });
+
+  it('keeps the numbers of the first row clear of the logo', async () => {
+    await open(() => ({}), 911, 620);
+    for (const zoom of [100, 200, 50]) {
+      while (ui.tabZoom !== zoom) zoomTab(ui.tabZoom < zoom ? 1 : -1);
+      await sleep(0);
+      tab.topBar = 0;
+      const last = bars().findIndex((b) => b[2] === layout().rows[0].lastBar);
+      await bookmark(...Array.from({ length: 10 }, (_, n): [number, number] => [n, start(last) + 100 + n]));
+      const inFirst = spans(rowElement(0));
+      expect(inFirst, `zoom ${zoom}`).toHaveLength(
+        numbers().filter((e) => layout().rowOfBar(Number(e.dataset.bar)) === 0).length,
+      );
+      expect(inFirst.length).toBeGreaterThan(0);
+      expect(inFirst.at(-1)![1]).toBeLessThanOrEqual(tab.sheet!.width - (64 * zoom) / 100);
+      expectApart();
+    }
+    ui.tabZoom = 100;
+  });
+
+  it('changes no row, and follows zoom, paging, the lane and delete', async () => {
+    await open(() => ({}));
+    const shape = () => [tabRows().heights, tabRows().shown, rowElements().length, views().at(-1)!.replace(/ layout_ms=.*/, '')];
+    const before = shape();
+    const marked = bars().map((_, pass) => pass).slice(0, 10);
+    await bookmark(...marked.map((pass, n): [number, number] => [n, start(pass) + 100]));
+    expect(shape()).toEqual(before);
+
+    /** One number for every bookmarked bar that is in a shown row, over that row. */
+    const expectNumbers = (list = marked) => {
+      const { top, shown } = tabRows();
+      const want = list.map((pass) => drawnOf(pass)).filter((bar) => {
+        const row = layout().rowOfBar(bar);
+        return row >= top && row < top + shown;
+      });
+      expect(numbers().map((e) => Number(e.dataset.bar)).sort((a, b) => a - b)).toEqual([...want].sort((a, b) => a - b));
+      for (const e of numbers()) {
+        expect(e.closest('.tab-row')).toBe(rowElement(layout().rowOfBar(Number(e.dataset.bar))));
+      }
+    };
+    expectNumbers();
+    expect(numbers().length).toBeGreaterThan(0);
+    zoomTab(1);
+    await sleep(0);
+    expectNumbers();
+    pageTab(1);
+    await sleep(0);
+    expectNumbers();
+    chooseLane(tab.file!.lanes[1].index);
+    await sleep(0);
+    tab.topBar = 0;
+    await sleep(0);
+    expectNumbers();
+
+    // A snapshot with the same bookmarks redraws nothing.
+    const same = numbers();
+    pl.snap!.bookmarks = pl.snap!.bookmarks.map((b) => ({ ...b }));
+    await sleep(0);
+    expect(numbers()).toEqual(same);
+    expect(numbers()[0]).toBe(same[0]);
+
+    await bookmark(...marked.slice(1).map((pass, n): [number, number] => [n + 1, start(pass) + 100]));
+    expectNumbers(marked.slice(1));
+    ui.tabZoom = 100;
+  });
+
+  it('has no numbers without a sync', async () => {
+    await open();
+    await bookmark([1, start(1)]);
+    expect(document.querySelector('.tab-under')).toBeNull();
+    expect(numbers()).toEqual([]);
+  });
 });

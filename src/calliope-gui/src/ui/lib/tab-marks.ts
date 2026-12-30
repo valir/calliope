@@ -1,13 +1,19 @@
-// What lies under the rows of a synced tab (gui-tablature-sync plan 2.9): the cursor, the notes to play, the tint of its bar and
-// the marks of the points set by hand. Each row gets one layer, before its picture, so that nothing is drawn
+// What lies under the rows of a synced tab (gui-tablature-sync plan 2.9): the cursor, the notes to play, the tint of its bar, the
+// marks of the points set by hand and the numbers of the bookmarks. Each row gets one layer, before its picture, so that nothing is drawn
 // over alphaTab's logo. Plain DOM: the cursor moves in every frame, without a Svelte update.
 import type { TabBox, TabLayout } from './tab-sheet';
+import { markSlots } from './waveform-geometry';
 
 /** Half of the cursor's width and of a point's mark, in px (app.css). */
 const CURSOR_HALF = 1.5;
 const POINT_HALF = 6;
 /** How far the light of a note reaches out of its fret numbers, in px. */
 const NOTE_PAD = 3;
+/** At 100 %: a bookmark's box, the room of a bar's number right of its bar line, and of alphaTab's logo in row 0. */
+const BOOKMARK_SIZE = 16;
+const BAR_NUMBER_WIDTH = 14;
+const LOGO_WIDTH = 64;
+const BOOKMARK_GAP = 2;
 
 function element(className: string): HTMLDivElement {
   const div = document.createElement('div');
@@ -50,6 +56,42 @@ export class TabMarks {
         mark.style.transform = `translate(${box.x - POINT_HALF}px, ${staff.y + staff.height}px)`;
         layer.append(mark);
       }
+    });
+  }
+
+  /** The number of each bookmark above its drawn `bar`, right of the bar's number; `zoom` in percent. */
+  bookmarks(
+    rows: Element,
+    layout: TabLayout,
+    top: number,
+    items: readonly { n: number; bar: number; ms: number }[],
+    zoom: number,
+    width: number,
+  ): void {
+    for (const mark of rows.querySelectorAll('.tab-bookmark')) mark.remove();
+    const scale = zoom / 100;
+    const size = Math.min(28, Math.max(12, Math.round(BOOKMARK_SIZE * scale)));
+    const slot = size + BOOKMARK_GAP;
+    const inOrder = [...items].sort((a, b) => a.ms - b.ms);
+    [...rows.children].forEach((row, i) => {
+      const staff = layout.staff(top + i);
+      const here = inOrder.flatMap((item) => {
+        const box = layout.barBox(item.bar);
+        return box?.row === top + i ? [{ ...item, x: box.x + BAR_NUMBER_WIDTH * scale }] : [];
+      });
+      if (!staff || here.length === 0) return;
+      const end = top + i === 0 ? width - LOGO_WIDTH * scale : width;
+      const lefts = markSlots(here.map((item) => item.x + slot / 2), slot, end + BOOKMARK_GAP);
+      const layer = layerOf(row);
+      here.forEach(({ n, bar }, j) => {
+        const mark = element('tab-bookmark');
+        mark.textContent = String(n);
+        mark.dataset.bar = String(bar);
+        mark.style.transform = `translate(${lefts[j]}px, ${Math.max(0, staff.y - size - 1)}px)`;
+        mark.style.width = mark.style.height = mark.style.lineHeight = `${size}px`;
+        mark.style.fontSize = `${Math.round(size * 0.8)}px`;
+        layer.append(mark);
+      });
     });
   }
 

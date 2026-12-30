@@ -31,6 +31,13 @@ export function placeAt(bars: (number | null)[], end: number, holes: Record<numb
   return { bar, part: stop <= start ? 1 : Math.min(1, (ms - start) / (stop - start)) };
 }
 
+/** " (2nd time)" for a later pass of a drawn bar, "" for its first; `drawn` holds the drawn bar of every pass. */
+export function timeText(drawn: number[], pass: number): string {
+  const time = drawn.slice(0, pass + 1).filter((bar) => bar === drawn[pass]).length;
+  if (time < 2) return '';
+  return ` (${time}${time % 100 >= 11 && time % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][time % 10] ?? 'th')} time)`;
+}
+
 /** The pass of a drawn bar: index of the entry with the start nearest to `ms`, earlier one on a tie; -1 when none. */
 export function passOf(bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number {
   let best = -1;
