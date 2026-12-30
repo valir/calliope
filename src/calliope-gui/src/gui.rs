@@ -8,6 +8,8 @@ use crate::{
     picker::{Picker, TauriPicker},
     player_ipc::{self, PlayerFileGate, PlayerHost, PlayerTempoStore},
     settings::{self, SettingsStore},
+    tab_sync_ipc,
+    tab_sync_job::TabSyncState,
     tablature_ipc,
     tempo_store::TempoStore,
     tools::Tools,
@@ -69,6 +71,7 @@ pub fn run() {
                 import = import.with_normalize_pace(std::time::Duration::from_millis(ms));
             }
             app.manage(import);
+            app.manage(TabSyncState::new(repo.repo_lock(), discover().ffmpeg));
             app.manage(repo);
             app.manage(new_export_state(discover));
             let backend = crate::audio_out::select_backend();
@@ -130,6 +133,10 @@ pub fn run() {
             tablature_ipc::get_tablature_view,
             tablature_ipc::set_tablature_view,
             tablature_ipc::add_tablature,
+            tab_sync_ipc::get_tab_sync,
+            tab_sync_ipc::start_tab_sync,
+            tab_sync_ipc::cancel_tab_sync,
+            tab_sync_ipc::set_tab_point,
             ipc::set_player_hidden,
             ipc::set_edge_ai_url,
             ipc::set_keep_original,
@@ -201,6 +208,11 @@ pub fn run() {
                 if let Some(editor) = app.try_state::<ipc::EditorState>() {
                     editor.shutdown(ipc::SHUTDOWN_WAIT);
                     editor.with(|m| m.shutdown_detect(ipc::SHUTDOWN_WAIT));
+                }
+                if let Some(sync) = app.try_state::<TabSyncState>() {
+                    if !sync.shutdown(ipc::SHUTDOWN_WAIT) {
+                        eprintln!("calliope: tabsync did not stop within the exit grace period");
+                    }
                 }
                 if let Some(export) = app.try_state::<ExportState>() {
                     if !export.shutdown(ipc::SHUTDOWN_WAIT) {

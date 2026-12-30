@@ -74,7 +74,6 @@ impl TabState {
     }
 
     /// The stored sync of a tab. Whether it still counts is `tab_sync_store::status`.
-    #[allow(dead_code)] // used by the sync job (gui-tablature-sync task 8) and the tests
     pub fn sync(&self, name: &str) -> SyncEntry {
         self.tabs
             .get(name)
@@ -84,7 +83,6 @@ impl TabState {
 
     /// Stores or removes the sync of a tab, keeping the other keys of its entry. Refuses a sync
     /// that breaks a rule, and to touch one of a newer version.
-    #[allow(dead_code)] // as above
     pub fn set_sync(&mut self, name: &str, sync: Option<&StoredSync>) -> Result<(), String> {
         if self.sync(name) == SyncEntry::Newer {
             return Err(tab_sync_store::NOTE_NEWER_SYNC.into());
