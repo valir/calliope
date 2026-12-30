@@ -45,6 +45,27 @@ export function passOf(bars: (number | null)[], drawn: number[], drawnBar: numbe
   return best;
 }
 
+/**
+ * The pass of a drawn bar without a time whose neighbours' times (the nearest start before and after it) are
+ * nearest to `ms`, earlier one on a tie; -1 when the bar has no such pass.
+ */
+export function missingPassOf(bars: (number | null)[], drawn: number[], drawnBar: number, ms: number): number {
+  const timed = (start: number | null) => start !== null;
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < bars.length; i++) {
+    if (drawn[i] !== drawnBar || bars[i] !== null) continue;
+    const before = bars.slice(0, i).findLast(timed);
+    const after = bars.slice(i + 1).find(timed);
+    const dist = Math.max(0, (before ?? after ?? ms) - ms, ms - (after ?? before ?? ms));
+    if (dist < bestDist) {
+      best = i;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 /** Index of the non-null bar whose start is nearest to `ms`, earlier one on a tie; -1 when none. */
 export function nearestBar(bars: (number | null)[], ms: number): number {
   let best = -1;

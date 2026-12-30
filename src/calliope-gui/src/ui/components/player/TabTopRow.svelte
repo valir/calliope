@@ -22,14 +22,16 @@
   const square = 'h-[2.75rem] w-11 px-0 text-lg';
 </script>
 
+<!-- Add gives up its text first (below 56 rem of the box, Sync below 50 rem): with both texts and two hide
+     buttons the row would wrap below 55 rem. -->
 {#snippet add(label: string, testid: string, compact: boolean)}
   <!-- A disabled button gets no pointer events: the title is also on the wrapper. -->
   <span class="flex shrink-0" title={addTitle ?? label}>
-    <Button variant="outline" class="h-[2.75rem] gap-1 text-base {compact ? '@max-[50rem]:w-11 @max-[50rem]:px-0' : ''}"
+    <Button variant="outline" class="h-[2.75rem] gap-1 text-base {compact ? '@max-[56rem]:w-11 @max-[56rem]:px-0' : ''}"
       aria-label={label} title={addTitle ?? label} disabled={addDisabled} data-testid={testid} onclick={() => void addTab()}>
       {#if compact}
         <PlusIcon class="size-5" />
-        <span class="@max-[50rem]:sr-only">{label}</span>
+        <span class="@max-[56rem]:sr-only">{label}</span>
       {:else}
         {label}
       {/if}

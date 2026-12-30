@@ -6,7 +6,7 @@ import {
 } from './ipc';
 import { lib } from './library-state.svelte';
 import { jumpToBar, pl, transportClock } from './player-state.svelte';
-import { nearestBar, passOf } from './tab-follow';
+import { missingPassOf, nearestBar, passOf } from './tab-follow';
 import { redKeys, type TabFile } from './tab-sheet';
 import { shownLane, tab } from './tab-state.svelte';
 
@@ -386,12 +386,17 @@ export async function clickBar(drawnBar: number): Promise<void> {
   if (await jumpToBar(ms, `tab click bar=${pass} pass=${time} ms=${ms}`)) follow('click');
 }
 
-/** Shift + click: that bar (its nearest pass) starts where the sound is. */
+/**
+ * Shift + click: that bar (its nearest pass) starts where the sound is. A bar without a time in the recording
+ * can be set too: the matching may have left it out wrongly.
+ */
 export async function setPointAtBar(drawnBar: number): Promise<void> {
   const view = syncView();
   const ms = heardMs();
   if (!view || ms === null) return;
-  const pass = passOf(view.bars, drawnBars(), drawnBar, ms);
+  const drawn = drawnBars();
+  let pass = passOf(view.bars, drawn, drawnBar, ms);
+  if (pass < 0) pass = missingPassOf(view.bars, drawn, drawnBar, ms);
   if (pass >= 0) await setPoint(pass, ms);
 }
 

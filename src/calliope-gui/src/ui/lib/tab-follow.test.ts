@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nearestBar, passOf, placeAt } from './tab-follow';
+import { missingPassOf, nearestBar, passOf, placeAt } from './tab-follow';
 
 // Drawn bars 0 1 2, then 1 2 again, then 3; the second pass of bar 2 is not in the recording.
 const bars = [1000, 3000, 5000, 7000, null, 9000];
@@ -37,6 +37,27 @@ describe('passOf', () => {
     [3, 0, 5],
     [7, 0, -1],
   ])('drawn bar %i at %i ms is %i', (bar, ms, want) => expect(passOf(bars, drawn, bar, ms)).toBe(want));
+});
+
+describe('missingPassOf', () => {
+  // Drawn bars 0 and 1 are played twice; the second pass of bar 0 and both of bar 1 have no time.
+  const times = [1000, null, 3000, null, null, 9000];
+  const bars = [0, 1, 2, 0, 1, 3];
+  it.each([
+    [1, 0, 1],
+    [1, 2000, 1],
+    [1, 2999, 1],
+    [1, 5000, 4],
+    [1, 20000, 4],
+    [0, 0, 3],
+    [2, 2000, -1],
+    [7, 0, -1],
+  ])('drawn bar %i at %i ms is %i', (bar, ms, want) => expect(missingPassOf(times, bars, bar, ms)).toBe(want));
+  it('takes the only neighbour at the ends of the tab', () => {
+    expect(missingPassOf([null, 2000, null], [0, 1, 0], 0, 1900)).toBe(0);
+    expect(missingPassOf([null, 2000, null], [0, 1, 0], 0, 2100)).toBe(0);
+    expect(missingPassOf([null, 2000, 8000, null], [0, 1, 2, 0], 0, 7000)).toBe(3);
+  });
 });
 
 describe('nearestBar', () => {

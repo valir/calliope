@@ -156,7 +156,7 @@
       const pass = passOf(view.bars, drawn, bar, heardMs() ?? pl.transport.position_ms);
       const doubt = view.doubtful[pass];
       title =
-        pass < 0 ? 'This bar is not in the recording.'
+        pass < 0 ? 'This bar is not in the recording. Shift + click: it starts here.'
         : `${doubt ? 'May be out of time. ' : syncRed()?.[pass].size ? 'Not heard in the recording. ' : ''}Click: play from here. Shift + click: this bar starts here.`;
     }
     if (row.title !== title) row.title = title;

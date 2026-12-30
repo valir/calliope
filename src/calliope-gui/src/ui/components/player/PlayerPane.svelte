@@ -50,7 +50,7 @@
         return `${Math.round((b.left + b.width / 2) * k)},${Math.round((b.top + b.height / 2) * k)}`;
       };
       const beside = wd('Sections') > 0 && top('Sections') === top('Loops');
-      void frontendLog(`player layout overflow=${el.scrollHeight - el.clientHeight} width=${el.clientWidth} loops_beside=${beside ? 1 : 0} sections_w=${Math.round(wd('Sections'))} loops_w=${Math.round(wd('Loops'))} hscroll=${el.scrollWidth - el.clientWidth} playback_w=${Math.round(wd('Playback'))} tascam=${at('loop-tascam')} tascam_folder=${at('loop-tascam-folder')} box_h=${Math.round(el.querySelector('[data-testid="tab-box"]')?.getBoundingClientRect().height ?? 0)} tab_select=${at('tab-select')} tab_add=${at('tab-add')} tab_lane=${at('tab-lane')} zoom_out=${at('zoom-out')} zoom_in=${at('zoom-in')} hide_panels=${at('hide-panels')} hide_all=${at('hide-all')} browse=${at('browse')}`);
+      void frontendLog(`player layout overflow=${el.scrollHeight - el.clientHeight} width=${el.clientWidth} loops_beside=${beside ? 1 : 0} sections_w=${Math.round(wd('Sections'))} loops_w=${Math.round(wd('Loops'))} hscroll=${el.scrollWidth - el.clientWidth} playback_w=${Math.round(wd('Playback'))} tascam=${at('loop-tascam')} tascam_folder=${at('loop-tascam-folder')} box_h=${Math.round(el.querySelector('[data-testid="tab-box"]')?.getBoundingClientRect().height ?? 0)} tab_select=${at('tab-select')} tab_add=${at('tab-add')} tab_lane=${at('tab-lane')} tab_sync=${at('tab-sync')} zoom_out=${at('zoom-out')} zoom_in=${at('zoom-in')} hide_panels=${at('hide-panels')} hide_all=${at('hide-all')} browse=${at('browse')}`);
     };
     const later = () => {
       clearTimeout(timer);

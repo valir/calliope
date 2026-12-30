@@ -780,6 +780,21 @@ describe('sync', () => {
     }
   });
 
+  it.each([
+    ['the mouse', 1, false],
+    ['the keyboard', 0, true],
+  ])('closing the panel opened with %s leaves the focus on the button: %s', async (_, detail, kept) => {
+    await synced();
+    button().focus();
+    await fireEvent.click(button(), { detail });
+    const panel = await screen.findByTestId('sync-panel');
+    await waitFor(() => expect(panel.closest('[role="dialog"]')!.contains(document.activeElement)).toBe(true));
+    await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(testid('sync-panel')).toBeNull());
+    await sleep(50);
+    expect(document.activeElement === button()).toBe(kept);
+  });
+
   it('syncs again at once without points', async () => {
     await synced();
     await press('tab-sync');
@@ -1127,7 +1142,7 @@ describe('the synced tab', () => {
     const missing = bars().length - 1;
     await sync({ bars: viewOf().bars.map((ms, i) => (drawnOf(i) === drawnOf(missing) ? null : ms)), doubtful: { [first]: 'time' } });
     await at(start(first));
-    expect((await onBar(missing, {}, 'mouseMove')).title).toBe('This bar is not in the recording.');
+    expect((await onBar(missing, {}, 'mouseMove')).title).toBe('This bar is not in the recording. Shift + click: it starts here.');
     await onBar(missing);
     expect(of('player_jump')).toHaveLength(jumps);
     expect((await onBar(first, {}, 'mouseMove')).title).toBe('May be out of time. Click: play from here. Shift + click: this bar starts here.');
@@ -1154,6 +1169,19 @@ describe('the synced tab', () => {
     const staff = layout().staff(rowOfPass(0))!;
     expect(move(marks()[0])).toEqual([layout().barBox(drawnOf(0))!.x - 6, staff.y + staff.height]);
     expect(marks()[0].closest('.tab-under')!.nextElementSibling!.tagName).toBe('svg');
+  });
+
+  it('sets a point on a bar without a time with Shift + click: the pass between the nearest times', async () => {
+    await open(() => ({}));
+    const { first, second } = repeat();
+    for (const pass of [first, second]) {
+      // A new sync each time: this mock never ends the job of a point.
+      await sync({ bars: viewOf().bars.map((ms, i) => (drawnOf(i) === drawnOf(first) ? null : ms)) });
+      await at(start(pass) + 30);
+      await onBar(first, { shiftKey: true });
+      expect(of('set_tab_point').at(-1)).toMatchObject({ bar: pass, ms: start(pass) + 30 });
+    }
+    expect(of('player_jump')).toEqual([]);
   });
 
   it('shows the red of the pass being played, else of the one a click would go to', async () => {

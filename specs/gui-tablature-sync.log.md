@@ -14,3 +14,4 @@ task 6b | points keep the marks of missing bars | implementer (sonnet) | done; j
 task 8 | the job and the commands | implementer (sonnet), bar numbers in point messages by the orchestrator | done; a short tab a semitone off can be refused (margin 0.105, limit 0.115)
 task 12 | sync state, button, panel | implementer (sonnet) | done; layout not seen on a real screen yet (task 14)
 task 13 | cursor, rows, clicks, keys | implementer (sonnet) | done; a flaky test of the stems server fixed beside it
+task 14 | on the real screen | implementer (sonnet) | done, gui_player_e2e 21 of 21; cursor 7 to 25 ms after the sound at 100 and 50 %, sync while playing without a gap, exit while syncing 0.1 s; fixed: the top row wrapped at 1280x800, Space after the Sync panel; Shift + click also places a bar without a time; the moving cursor costs 26 points of one core with software rendering

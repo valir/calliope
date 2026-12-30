@@ -32,6 +32,17 @@
   /** The tab for which "Sync again" asks about the points. */
   let asking = $state<string | null>(null);
   let cancelButton = $state<HTMLElement | null>(null);
+  /** The panel was opened with the mouse: closing it leaves no focus on the button, so that Space plays again. */
+  let byMouse = false;
+
+  function panelClosed(e: Event): void {
+    if (byMouse) {
+      e.preventDefault();
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused.dataset.testid === 'tab-sync') focused.blur();
+    }
+    byMouse = false;
+  }
 
   // Neither the panel nor the question goes over to another tab.
   $effect(() => {
@@ -98,12 +109,13 @@
     <Popover.Root bind:open onOpenChange={(v) => { if (v) dismissSyncMessage(); }}>
       <Popover.Trigger>
         {#snippet child({ props })}
-          <Button {...props} variant="outline" class={base} aria-label={label} {title} {disabled} data-testid="tab-sync" data-state-sync={kind}>
+          <Button {...props} variant="outline" class={base} aria-label={label} {title} {disabled} data-testid="tab-sync" data-state-sync={kind}
+            onclickcapture={(e: MouseEvent) => (byMouse = e.detail > 0)}>
             {@render face()}
           </Button>
         {/snippet}
       </Popover.Trigger>
-      <Popover.Content align="start" collisionPadding={8} class="max-h-(--bits-popover-content-available-height) w-[26rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-3" role="dialog" aria-label="Sync">
+      <Popover.Content align="start" collisionPadding={8} class="max-h-(--bits-popover-content-available-height) w-[26rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-3" role="dialog" aria-label="Sync" onCloseAutoFocus={panelClosed}>
         {#if view}
           <div class="flex flex-col gap-2 text-base" data-testid="sync-panel">
             <p>{syncedText(view)}</p>

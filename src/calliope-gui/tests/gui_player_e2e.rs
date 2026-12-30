@@ -1084,9 +1084,8 @@ fn visual_review() {
                     app.wheel(&wid, 900, 450, true, 40);
                     ms(300);
                 }
-                // Count-in: the focus must be off the controls for Space; the label is at x=355 (rail) or 655.
-                let blank = if collapsed { BLANK } else { (655, 47) };
-                at(&app, &wid, blank);
+                // Count-in: the focus must be off the controls for Space; the footer takes it away in every size.
+                at(&app, &wid, (600, h as i32 - 20));
                 app.skip_seen();
                 app.key(&wid, "space");
                 app.wait_line(|l| l.contains("player play"), secs(10));
@@ -1106,6 +1105,7 @@ fn visual_review() {
         )
         .unwrap();
         finish(&app);
+        synced_review(theme, sweep);
     }
 }
 
@@ -3314,5 +3314,812 @@ fn player_tablature_formats() {
         (field(&after, "box_h"), field(&after, "tab_select")),
         "the tab moved"
     );
+    finish(&app);
+}
+
+// ---- tablature that follows the recording (gui-tablature-sync task 14) ----
+
+/// The bars of `sync.gp` as played.
+const SYNC_BARS: usize = 32;
+/// The long track repeats the band this often: a sync that takes long enough to be cancelled.
+const LONG_REPEATS: usize = 8;
+
+fn write_flac(path: &std::path::Path, channels: usize, samples: &[f32]) {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+    let data: Vec<i32> = samples
+        .iter()
+        .flat_map(|&s| {
+            std::iter::repeat_n((s * 12_000.0).clamp(-32_768.0, 32_767.0) as i32, channels)
+        })
+        .collect();
+    let config = flacenc::config::Encoder::default().into_verified().unwrap();
+    let rate = calliope_tabsync::synth::RATE as usize;
+    let source = flacenc::source::MemSource::from_samples(&data, channels, 16, rate);
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).unwrap();
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).unwrap();
+    std::fs::write(path, sink.as_slice()).unwrap();
+}
+
+/// Where the bars of the generated band are, in seconds (then the end of the last one).
+fn band_clock() -> Vec<f64> {
+    calliope_tabsync::synth::clock(0, SYNC_BARS as u32)
+}
+
+/// The Player fixture with two tracks that have `sync.gp` and stems of the generated band playing
+/// it: "Sync Song" (its backing: a quiet tone and a click on every bar line) and "Long Song" (the
+/// band `LONG_REPEATS` times over, its backing only the tone).
+fn sync_dirs(test: &str) -> Dirs {
+    use calliope_tabsync::synth::{render, RATE};
+    use calliope_tabsync::{Group, TabEvents};
+    let dirs = player_dirs(test);
+    let events: TabEvents =
+        serde_json::from_str(include_str!("fixtures/tablature/sync-events.json")).unwrap();
+    let times = band_clock();
+    let parts = render(&events, &times, 0);
+    let rate = f64::from(RATE);
+    let tone = |frames: usize| -> Vec<f32> {
+        (0..frames)
+            .map(|i| (0.4 * (std::f64::consts::TAU * 330.0 * i as f64 / rate).sin()) as f32)
+            .collect()
+    };
+    let template: Value =
+        serde_json::from_slice(&std::fs::read(dirs.track_json(PL_PRACTICE)).unwrap()).unwrap();
+    for (id, title, repeats) in [
+        (PL_PRACTICE, "Sync Song", 1),
+        (PL_STEMS, "Long Song", LONG_REPEATS),
+    ] {
+        let dir = dirs.track_dir(id);
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["stems", "backings"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let mut stems = Vec::new();
+        for (group, samples) in &parts {
+            let name = match group {
+                Group::Guitar => "guitar",
+                Group::Bass => "bass",
+                Group::Drums => "drums",
+                Group::Rest => "other",
+            };
+            write_flac(
+                &dir.join(format!("stems/{name}.flac")),
+                1,
+                &samples.repeat(repeats),
+            );
+            stems.push(serde_json::json!({"name": name, "file": format!("stems/{name}.flac")}));
+        }
+        let mut backing = tone(parts[0].1.len() * repeats);
+        if repeats == 1 {
+            for t in &times[..SYNC_BARS] {
+                let start = (t * rate).round() as usize;
+                for i in 0..(0.02 * rate) as usize {
+                    backing[start + i] +=
+                        (2.0 * (std::f64::consts::TAU * 2000.0 * i as f64 / rate).sin()) as f32;
+                }
+            }
+        }
+        write_flac(&dir.join("backings/backing.flac"), 2, &backing);
+        let mut track = template.clone();
+        track["id"] = id.into();
+        track["title"] = title.into();
+        track["original"] = Value::Null;
+        track["stems"] = stems.into();
+        track["tablatures"] = serde_json::json!(["sync.gp", "band.gp"]);
+        track["backings"][0]["mix"] = serde_json::json!({"stems": []});
+        std::fs::write(
+            dirs.track_json(id),
+            serde_json::to_vec_pretty(&track).unwrap(),
+        )
+        .unwrap();
+        for f in ["sync.gp", "band.gp"] {
+            std::fs::copy(root().join("tests/fixtures/tablature").join(f), dir.join(f)).unwrap();
+        }
+        // The first beat is at 0, without clicks; one loop of three bars with a count-in.
+        std::fs::write(
+            dirs.player_json(id),
+            r#"{"schema_version":7,"tempo":{"beats_per_bar":4,"segments":[
+                {"start_ms":0,"bpm":120,"found_ms":0,"metronome":false}]},
+                "loops":[{"id":"loop-1","start":{"tick":256},"end":{"tick":448},"repeat":false,"count_in":true}],
+                "current_loop":"loop-1"}"#,
+        )
+        .unwrap();
+    }
+    dirs
+}
+
+fn stored_sync(dirs: &Dirs, id: &str) -> Value {
+    let path = dirs.track_dir(id).join("tablature.json");
+    serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["tabs"]["sync.gp"]
+        ["sync"]
+        .clone()
+}
+
+/// Rewrites the stored sync of the first track, as a hand edit would.
+fn edit_sync(dirs: &Dirs, edit: impl FnOnce(&mut Value)) {
+    let path = dirs.track_dir(PL_PRACTICE).join("tablature.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut v["tabs"]["sync.gp"]["sync"]);
+    std::fs::write(path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+/// Presses the Sync button and waits for the job of `sync.gp` to end well.
+fn sync_by_button(app: &mut App, wid: &str) -> String {
+    app.skip_seen();
+    press(app, wid, "tab_sync");
+    app.wait_contains("calliope: tabsync start ");
+    let done = app.wait_line(|l| l.contains("calliope: tabsync done "), secs(90));
+    app.wait_contains("tab sync view bars=32 ");
+    done
+}
+
+/// The capture while something plays: maps the time a log line arrived to a place in the capture.
+struct Recording {
+    mark: (usize, usize),
+    began: Instant,
+    samples: Vec<(Instant, usize)>,
+}
+
+struct Heard {
+    /// Frames of the capture at which a click of the recording starts.
+    clicks: Vec<f64>,
+    /// The `tab cursor` lines: the capture's frame when each arrived, its bar, and when.
+    lines: Vec<(f64, usize, Instant)>,
+    rate: f64,
+    audio: Vec<f32>,
+}
+
+fn frames_of(bytes: usize) -> usize {
+    bytes.saturating_sub(44) / 8
+}
+
+impl Recording {
+    fn start(app: &App, dirs: &Dirs) -> Recording {
+        Recording {
+            mark: mark(app, &dirs.capture()),
+            began: Instant::now(),
+            samples: Vec::new(),
+        }
+    }
+
+    fn run(&mut self, dirs: &Dirs, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            self.samples
+                .push((Instant::now(), capture_len(&dirs.capture())));
+            ms(5);
+        }
+    }
+
+    fn end(self, app: &App, dirs: &Dirs) -> Heard {
+        let rate = rate_of(app);
+        let at = |t: Instant| t.duration_since(self.began).as_secs_f64() * rate;
+        // The capture is written as it plays; its buffer only ever makes the file lag behind.
+        let offset = self
+            .samples
+            .iter()
+            .map(|&(t, len)| frames_of(len) as f64 - at(t))
+            .fold(f64::MIN, f64::max);
+        ms(100);
+        let audio = since(app, &dirs.capture(), self.mark);
+        let base = frames_of(self.mark.0) as f64;
+        let clicks = click_onsets_ms(&audio, rate)
+            .iter()
+            .map(|t| base + t * rate / 1000.0)
+            .collect();
+        let lines = app
+            .timed_lines()
+            .into_iter()
+            .filter(|(t, l)| *t >= self.began && l.contains("tab cursor bar="))
+            .map(|(t, l)| (offset + at(t), num(&l, "bar") as usize, t))
+            .collect();
+        Heard {
+            clicks,
+            lines,
+            rate,
+            audio,
+        }
+    }
+}
+
+impl Heard {
+    /// The distance in ms of each line from the click nearest to it, the line minus the click.
+    fn off(&self, skip: impl Fn(usize) -> bool) -> Vec<f64> {
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !skip(*i))
+            .map(|(_, (frame, _, _))| {
+                self.clicks
+                    .iter()
+                    .map(|c| (frame - c) * 1000.0 / self.rate)
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    .expect("clicks in the capture")
+            })
+            .collect()
+    }
+
+    fn bars(&self) -> Vec<usize> {
+        self.lines.iter().map(|l| l.1).collect()
+    }
+}
+
+fn spread(what: &str, off: &[f64]) -> String {
+    let mean = off.iter().sum::<f64>() / off.len() as f64;
+    let min = off.iter().cloned().fold(f64::MAX, f64::min);
+    let max = off.iter().cloned().fold(f64::MIN, f64::max);
+    format!(
+        "cursor line against the capture, {what}: {} bars, mean {mean:.0} ms, from {min:.0} to {max:.0} ms",
+        off.len()
+    )
+}
+
+/// No 10 ms window of the tone is quieter than half of the usual one.
+fn assert_no_gap(audio: &[f32], rate: f64, work: Duration) -> String {
+    let w = (rate / 100.0) as usize;
+    let t0 = tone_start_ms(audio, rate, 330.0).expect("the backing starts");
+    let left: Vec<f32> = audio
+        .chunks_exact(2)
+        .skip((t0 * rate / 1000.0) as usize)
+        .map(|c| c[0])
+        .collect();
+    // The first 0.1 s and the end of the capture are left out.
+    let rms: Vec<f32> = left[w * 10..left.len() - w * 20]
+        .chunks_exact(w)
+        .map(|c| (c.iter().map(|v| v * v).sum::<f32>() / w as f32).sqrt())
+        .collect();
+    let mut sorted = rms.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let median = sorted[sorted.len() / 2];
+    let low: Vec<usize> = (0..rms.len()).filter(|&i| rms[i] < 0.5 * median).collect();
+    assert!(median > 0.01, "no tone");
+    assert!(
+        rms.len() as f64 >= work.as_secs_f64() * 80.0,
+        "the capture is shorter than the work"
+    );
+    assert!(low.is_empty(), "a gap in the tone: windows {low:?}");
+    format!(
+        "while syncing: {} windows of 10 ms over {:.1} s of sync, median rms {median:.4}, lowest {:.4}, below half: 0",
+        rms.len(),
+        work.as_secs_f64(),
+        sorted[0]
+    )
+}
+
+/// CPU seconds used so far by the app and by the processes it started (the web view).
+fn cpu_seconds(root: u32) -> (f64, f64) {
+    let stats: Vec<(u32, u32, f64)> = std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            let f: Vec<&str> = stat.rsplit_once(") ")?.1.split(' ').collect();
+            let ticks: f64 = f[11].parse::<f64>().ok()? + f[12].parse::<f64>().ok()?;
+            // 100 ticks a second on every Linux this runs on.
+            Some((pid, f[1].parse().ok()?, ticks / 100.0))
+        })
+        .collect();
+    let mut tree = vec![root];
+    let mut i = 0;
+    while i < tree.len() {
+        let parent = tree[i];
+        tree.extend(stats.iter().filter(|s| s.1 == parent).map(|s| s.0));
+        i += 1;
+    }
+    let of = |pid: u32| stats.iter().find(|s| s.0 == pid).map_or(0.0, |s| s.2);
+    (of(root), tree[1..].iter().map(|&p| of(p)).sum())
+}
+
+/// Plays from the start for 8 s and gives the CPU load of app and web view.
+fn cpu_while_playing(app: &mut App, wid: &str) -> (f64, f64) {
+    player_key(app, wid, "s", "s", "player to-start position=0");
+    player_key(app, wid, "space", "Space", "player play");
+    ms(1000);
+    let before = cpu_seconds(app.pid());
+    let began = Instant::now();
+    ms(8000);
+    let after = cpu_seconds(app.pid());
+    let secs = began.elapsed().as_secs_f64();
+    player_key(app, wid, "space", "Space", "player pause");
+    (
+        (after.0 - before.0) / secs * 100.0,
+        (after.1 - before.1) / secs * 100.0,
+    )
+}
+
+/// Shift and a click at `p`.
+fn shift_click(app: &App, wid: &str, p: (i32, i32)) {
+    let xdotool = |args: &[&str]| {
+        let s = std::process::Command::new("xdotool")
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(s.success(), "xdotool {args:?}");
+    };
+    xdotool(&["keydown", "shift"]);
+    at(app, wid, p);
+    xdotool(&["keyup", "shift"]);
+}
+
+/// Rows shown and overflow in every size, with the tree folded and shown, in the three hide
+/// states, as the report of gui-tablatures has them for its tab (`band.gp`). Starts and ends at 1280x800, tree folded, everything hidden.
+fn sync_layouts(app: &mut App, wid: &str, report: &mut Vec<String>) {
+    // Sizes, tree shown, and in the order visited: the state, the rows and the overflow expected
+    // (A = panels shown, B = hide panels, C = hide all).
+    type Case = (u32, u32, bool, [(&'static str, i64, i64); 3]);
+    let cases: [Case; 4] = [
+        (1280, 800, false, [("C", 4, 0), ("A", 0, 0), ("B", 2, 0)]),
+        (1024, 640, false, [("C", 3, 0), ("A", 0, 379), ("B", 1, 65)]),
+        (1280, 800, true, [("B", 2, 0), ("A", 0, 250), ("C", 4, 0)]),
+        (1024, 640, true, [("B", 1, 263), ("A", 0, 934), ("C", 2, 0)]),
+    ];
+    let mut folded = true;
+    for (w, h, shown_tree, states) in cases {
+        if shown_tree == folded {
+            app.key(wid, "ctrl+l");
+            app.wait_contains(&format!("player tree collapsed={}", !shown_tree));
+            folded = !shown_tree;
+        }
+        size(wid, w, h);
+        for (state, rows, overflow) in states {
+            for _ in 0..3 {
+                let l = tab_layout(app);
+                // `playback_w` is 0 with everything hidden, `sections_w` with the panels hidden.
+                let now = if field(&l, "playback_w") == "0" {
+                    "C"
+                } else if field(&l, "sections_w") == "0" {
+                    "B"
+                } else {
+                    "A"
+                };
+                if now == state {
+                    break;
+                }
+                press(
+                    app,
+                    wid,
+                    if state == "C" || now == "C" {
+                        "hide_all"
+                    } else {
+                        "hide_panels"
+                    },
+                );
+            }
+            let tree = if shown_tree { "tree shown" } else { "rail" };
+            let what = format!("{state} {w}x{h} {tree}");
+            let l = measure(app, &what, report);
+            let v = last_line(app, "tab view rows=");
+            assert_eq!(
+                (num(&v, "shown"), num(&l, "overflow")),
+                (rows, overflow),
+                "{what}: {v} {l}"
+            );
+        }
+    }
+    app.key(wid, "ctrl+l");
+    app.wait_contains("player tree collapsed=true");
+    size(wid, 1280, 800);
+    if field(&tab_layout(app), "playback_w") != "0" {
+        press(app, wid, "hide_all");
+    }
+}
+
+/// The tab that follows the recording, in the real app with a capture of what is played: sync by
+/// button, the cursor against the capture at 100 % and 50 %, a jump, a loop with count-in, a click
+/// on a bar, `D`, `U` and Shift + click, wheel and `F`, the layout table, cancel, playback while
+/// syncing, closing while syncing and the sync after a restart. The measured numbers go to
+/// `target/gui-shots/tabsync.txt`.
+#[test]
+#[ignore]
+fn player_tab_sync() {
+    if !ready() {
+        return;
+    }
+    let dirs = sync_dirs("player_tab_sync");
+    set_theme(&dirs, "dark");
+    let (mut app, wid) = start_player(&dirs);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "sync song", PL_PRACTICE);
+    let mut report = Vec::new();
+
+    // 1. Without a sync: everything hidden, the CPU used while playing; then the button.
+    player_key(&mut app, &wid, "h", "h", "player hidden=all via=key");
+    tab_view(&mut app, |_| true);
+    let plain = cpu_while_playing(&mut app, &wid);
+    assert_eq!(app.count("tab cursor "), 0, "a cursor without a sync");
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    let done = sync_by_button(&mut app, &wid);
+    report.push(format!("sync of the 66 s track: {} ms", field(&done, "ms")));
+    let stored = stored_sync(&dirs, PL_PRACTICE);
+    let bars: Vec<i64> = stored["bars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b.as_i64().expect("a bar without a time"))
+        .collect();
+    assert_eq!(bars.len(), SYNC_BARS);
+    let worst = bars
+        .iter()
+        .zip(band_clock())
+        .map(|(&b, t)| (b - (t * 1000.0).round() as i64).abs())
+        .max()
+        .unwrap();
+    assert!(worst <= 50, "a bar {worst} ms off");
+    report.push(format!(
+        "synced bar times against the band's: worst {worst} ms"
+    ));
+    let synced = cpu_while_playing(&mut app, &wid);
+    report.push(format!(
+        "CPU while playing, everything hidden: without a sync app {:.1} % + web view {:.1} %, with the cursor app {:.1} % + web view {:.1} %",
+        plain.0, plain.1, synced.0, synced.1
+    ));
+
+    // 2. The cursor against the capture, at 100 % and at 50 %.
+    for (percent, time) in [(100, 14), (50, 14)] {
+        if percent == 50 {
+            app.skip_seen();
+            for _ in 0..10 {
+                app.key(&wid, "bracketleft");
+                ms(100);
+            }
+            app.wait_contains("player speed percent=50 via=key");
+        }
+        player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+        ms(300);
+        let mut recording = Recording::start(&app, &dirs);
+        player_key(&mut app, &wid, "space", "Space", "player play");
+        recording.run(&dirs, secs(time));
+        player_key(&mut app, &wid, "space", "Space", "player pause");
+        let heard = recording.end(&app, &dirs);
+        let got = heard.bars();
+        assert_eq!(got, (0..got.len()).collect::<Vec<_>>(), "{percent} %");
+        assert!(got.len() >= if percent == 100 { 6 } else { 3 }, "{got:?}");
+        // Bar by bar against the click of that very bar (the first click is that of bar 0).
+        let off: Vec<f64> = heard
+            .lines
+            .iter()
+            .map(|&(frame, bar, _)| (frame - heard.clicks[bar]) * 1000.0 / heard.rate)
+            .collect();
+        report.push(spread(&format!("{percent} %"), &off));
+        assert!(off.iter().all(|o| o.abs() <= 150.0), "{off:?}");
+    }
+    player_key(
+        &mut app,
+        &wid,
+        "BackSpace",
+        "Backspace",
+        "player speed percent=100",
+    );
+
+    // 3. A jump forward while playing.
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    let mut recording = Recording::start(&app, &dirs);
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    recording.run(&dirs, secs(3));
+    let jumped_at = Instant::now();
+    app.key(&wid, "period");
+    recording.run(&dirs, secs(6));
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    let heard = recording.end(&app, &dirs);
+    let first = heard
+        .lines
+        .iter()
+        .position(|l| l.2 > jumped_at)
+        .expect("a bar after the jump");
+    assert!(
+        heard.lines[first].1 >= heard.lines[first - 1].1 + 2,
+        "no jump: {:?}",
+        heard.bars()
+    );
+    // The bar jumped into is entered in its middle.
+    let off = heard.off(|i| i == first);
+    report.push(spread("around a jump", &off));
+    assert!(off.iter().all(|o| o.abs() <= 150.0), "{off:?}");
+
+    // 4. The loop (8 s to 14 s) with its count-in: the cursor waits, then goes round.
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    ms(300);
+    let at_loop = (0..SYNC_BARS).rev().find(|&i| bars[i] <= 8000).unwrap();
+    let last_in_loop = (0..SYNC_BARS).rev().find(|&i| bars[i] < 14000).unwrap();
+    // Loop On, only for this part: it would hold the plain runs in the loop too.
+    player_key(&mut app, &wid, "l", "l", "player loop flags");
+    let mut recording = Recording::start(&app, &dirs);
+    let pressed = Instant::now();
+    player_key(&mut app, &wid, "p", "p", "player loop play");
+    recording.run(&dirs, secs(18));
+    player_key(&mut app, &wid, "p", "p", "player loop stop");
+    player_key(&mut app, &wid, "l", "l", "player loop flags");
+    let heard = recording.end(&app, &dirs);
+    let got = heard.bars();
+    assert_eq!(got[0], at_loop, "{got:?}");
+    assert!(
+        got.iter().all(|&b| (at_loop..=last_in_loop).contains(&b)),
+        "out of the loop: {got:?}"
+    );
+    // Four beats of 500 ms: no other bar before they are over.
+    let moved = heard
+        .lines
+        .iter()
+        .find(|l| l.1 != at_loop)
+        .expect("the cursor leaves the loop's first bar");
+    assert!(
+        moved.2.duration_since(pressed) > Duration::from_millis(1900),
+        "the cursor moved in the count-in: {got:?}"
+    );
+    let wraps: Vec<usize> = (1..got.len()).filter(|&i| got[i] < got[i - 1]).collect();
+    assert!(!wraps.is_empty(), "no second round: {got:?}");
+    // The loop starts in the middle of its first bar: entering that one is a jump, not a bar line.
+    let off = heard.off(|i| got[i] == at_loop);
+    report.push(spread("in the loop", &off));
+    assert!(off.iter().all(|o| o.abs() <= 150.0), "{off:?}");
+
+    // 5. A click on a bar of the first row plays from it; `D` sets a point there, `U` undoes it.
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    let sel = point(&tab_layout(&app), "tab_select");
+    app.skip_seen();
+    at(&app, &wid, (sel.0 + 330, sel.1 + 90));
+    let click = app.wait_contains("tab click bar=");
+    let bar = num(&click, "bar") as usize;
+    assert!((1..8).contains(&bar), "{click}");
+    assert_eq!(
+        (num(&click, "pass"), num(&click, "ms")),
+        (1, bars[bar]),
+        "{click}"
+    );
+    ms(300);
+    let line = last_line(&app, "tab cursor bar=");
+    assert_eq!(num(&line, "bar") as usize, bar, "{line}");
+    app.skip_seen();
+    app.key(&wid, "d");
+    let point_line = app.wait_contains("calliope: tabsync point ");
+    assert_eq!(num(&point_line, "bar") as usize, bar, "{point_line}");
+    assert!(num(&point_line, "moved_ms").abs() <= 100, "{point_line}");
+    app.wait_line(
+        |l| l.contains("tab sync view ") && field(l, "points") == "1",
+        secs(30),
+    );
+    app.key(&wid, "u");
+    app.wait_line(
+        |l| l.contains("tab sync view ") && field(l, "points") == "0",
+        secs(30),
+    );
+    // Once more, to find it after the restart.
+    app.key(&wid, "d");
+    app.wait_line(
+        |l| l.contains("tab sync view ") && field(l, "points") == "1",
+        secs(30),
+    );
+
+    // 6. The wheel stops the following while it plays; `F` follows again.
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    ms(500);
+    app.skip_seen();
+    app.wheel(&wid, 700, sel.1 + 160, false, 2);
+    app.wait_contains("tab follow=off via=wheel");
+    let away = tab_view(&mut app, |l| field(l, "top") != "0");
+    ms(500);
+    tab_shot(&app, &wid, "tabsync-not-following");
+    player_key(&mut app, &wid, "f", "f", "tab follow=on via=key");
+    let back = tab_view(&mut app, |_| true);
+    assert_ne!(field(&back, "top"), field(&away, "top"), "{back}");
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+
+    // 7. Rows shown with the button there, in every size.
+    app.skip_seen();
+    choose_entry(&app, &wid, "tab_select", 1);
+    app.wait_contains("tab open name=band.gp");
+    sync_layouts(&mut app, &wid, &mut report);
+    app.skip_seen();
+    choose_entry(&app, &wid, "tab_select", 0);
+    app.wait_contains("tab open name=sync.gp");
+
+    // 8. The long track: the sound goes on while it is synced.
+    player_key(&mut app, &wid, "h", "h", "player hidden=none via=key");
+    pick(&mut app, &wid, &mut collapsed, "long song", PL_STEMS);
+    // With the panels shown there is no room for a row: only the tab has to be read.
+    ms(1500);
+    let mut recording = Recording::start(&app, &dirs);
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    ms(1000);
+    app.skip_seen();
+    let began = Instant::now();
+    press(&app, &wid, "tab_sync");
+    app.wait_contains("calliope: tabsync start ");
+    let end = app.wait_line(
+        |l| l.contains("calliope: tabsync done ") || l.contains("calliope: tabsync failed "),
+        secs(150),
+    );
+    let work = began.elapsed();
+    recording.run(&dirs, Duration::from_millis(500));
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    let heard = recording.end(&app, &dirs);
+    report.push(format!(
+        "sync of the {LONG_REPEATS} times longer track ended after {:.1} s: {}",
+        work.as_secs_f64(),
+        end.split("calliope: ").nth(1).unwrap_or(&end)
+    ));
+    report.push(assert_no_gap(&heard.audio, heard.rate, work));
+    app.close_gracefully(&wid);
+    app.wait_exit(secs(5));
+    finish(&app);
+
+    // 9. After a restart the first track is synced and has its point. A bar that lost its time
+    //    (edited by hand here) gets one again with Shift + click.
+    let _ = std::fs::remove_file(dirs.track_dir(PL_STEMS).join("tablature.json"));
+    edit_sync(&dirs, |sync| sync["bars"][0] = Value::Null);
+    let (mut app, wid) = start_player(&dirs);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "sync song", PL_PRACTICE);
+    let view = app
+        .all_lines()
+        .into_iter()
+        .find(|l| l.contains("tab sync view "))
+        .unwrap_or_else(|| app.wait_contains("tab sync view "));
+    assert_eq!(
+        (field(&view, "bars"), field(&view, "points")),
+        ("32".into(), "1".into()),
+        "{view}"
+    );
+    player_key(&mut app, &wid, "h", "h", "player hidden=all via=key");
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    let sel = point(&tab_layout(&app), "tab_select");
+    app.skip_seen();
+    shift_click(&app, &wid, (sel.0, sel.1 + 90));
+    app.wait_contains("calliope: tabsync point bar=0 ms=0 ");
+    app.wait_line(
+        |l| l.contains("tab sync view ") && field(l, "points") == "2",
+        secs(30),
+    );
+    assert_eq!(stored_sync(&dirs, PL_PRACTICE)["bars"][0], 0);
+
+    // 10. Cancel, then close the window while syncing.
+    player_key(&mut app, &wid, "h", "h", "player hidden=none via=key");
+    pick(&mut app, &wid, &mut collapsed, "long song", PL_STEMS);
+    app.skip_seen();
+    press(&app, &wid, "tab_sync");
+    app.wait_contains("calliope: tabsync start ");
+    let asked = Instant::now();
+    press(&app, &wid, "tab_sync");
+    app.wait_contains("calliope: tabsync cancelled");
+    report.push(format!(
+        "cancel: {} ms from the click (with the 0.8 s the test waits for the layout)",
+        asked.elapsed().as_millis()
+    ));
+    assert!(
+        !dirs.track_dir(PL_STEMS).join("tablature.json").exists()
+            || stored_sync(&dirs, PL_STEMS).is_null(),
+        "a cancelled sync was saved"
+    );
+    app.skip_seen();
+    press(&app, &wid, "tab_sync");
+    app.wait_contains("calliope: tabsync start ");
+    ms(300);
+    let done = app.count("calliope: tabsync done ");
+    let closing = Instant::now();
+    app.close_gracefully(&wid);
+    app.wait_exit(secs(5));
+    let exit = closing.elapsed();
+    report.push(format!("exit while syncing: {} ms", exit.as_millis()));
+    assert!(exit < secs(3), "exit took {exit:?}");
+    assert_eq!(
+        app.count("calliope: tabsync done "),
+        done,
+        "it was not running"
+    );
+    finish(&app);
+
+    println!("{}", report.join("\n"));
+    std::fs::create_dir_all(repo().join("target/gui-shots")).unwrap();
+    std::fs::write(
+        repo().join("target/gui-shots/tabsync.txt"),
+        report.join("\n") + "\n",
+    )
+    .unwrap();
+}
+
+/// The synced tab for a look (`target/gui-shots/tabsync-*.png`): the button's states, cursor,
+/// tint, red notes, the mark of a point, alphaTab's logo and the panel.
+fn synced_review(theme: &str, sweep: bool) {
+    let dirs = sync_dirs(&format!("player_tabsync_visual_{theme}"));
+    set_theme(&dirs, theme);
+    let (mut app, wid) = start_player(&dirs);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "sync song", PL_PRACTICE);
+    press(&app, &wid, "hide_all");
+    tab_view(&mut app, |_| true);
+    let shot_name = |what: &str| format!("tabsync-{theme}-{what}");
+    tab_shot(&app, &wid, &shot_name("before"));
+    sync_by_button(&mut app, &wid);
+    ms(300);
+    tab_shot(&app, &wid, &shot_name("result"));
+    app.close_gracefully(&wid);
+    app.wait_exit(secs(5));
+    finish(&app);
+
+    // Red: bar 2 in every lane, and two chords of the shown lane in bar 3; a point at bar 5.
+    let events: Value =
+        serde_json::from_str(include_str!("fixtures/tablature/sync-events.json")).unwrap();
+    let chords: Vec<Value> = events["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n[3] == 0 && (7680..11520).contains(&n[0].as_i64().unwrap()))
+        .map(|n| serde_json::json!([0, n[0]]))
+        .take(6)
+        .collect();
+    edit_sync(&dirs, |sync| {
+        sync["doubtful"] = serde_json::json!({"1": "time"});
+        sync["unheard"] = chords.into();
+        let at = sync["bars"][5].clone();
+        sync["points"] = serde_json::json!({"5": at});
+    });
+    let (mut app, wid) = start_player(&dirs);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "sync song", PL_PRACTICE);
+    let sizes: &[(u32, u32)] = if sweep {
+        &[(1280, 800), (1024, 640)]
+    } else {
+        &[(1280, 800)]
+    };
+    for &(w, h) in sizes {
+        size(&wid, w, h);
+        let sz = format!("{w}x{h}");
+        // Paused inside bar 3, everything hidden.
+        if field(&tab_layout(&app), "playback_w") != "0" {
+            press(&app, &wid, "hide_all");
+        }
+        player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+        player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+        ms(400);
+        tab_shot(&app, &wid, &shot_name(&format!("{sz}-cursor")));
+        press(&app, &wid, "tab_sync");
+        ms(600);
+        shot(&shot_name(&format!("{sz}-panel")));
+        app.key(&wid, "Escape");
+        ms(300);
+        player_key(&mut app, &wid, "space", "Space", "player play");
+        ms(600);
+        app.wheel(
+            &wid,
+            700,
+            point(&tab_layout(&app), "tab_select").1 + 160,
+            false,
+            1,
+        );
+        ms(300);
+        tab_shot(&app, &wid, &shot_name(&format!("{sz}-follow")));
+        player_key(&mut app, &wid, "space", "Space", "player pause");
+        player_key(&mut app, &wid, "f", "f", "tab follow=on via=key");
+        // With the tree: the narrow top row with the icon button.
+        app.key(&wid, "ctrl+l");
+        app.wait_contains("player tree collapsed=false");
+        ms(300);
+        tab_shot(&app, &wid, &shot_name(&format!("{sz}-tree")));
+        app.key(&wid, "ctrl+l");
+        app.wait_contains("player tree collapsed=true");
+    }
+    // The progress on the button, on the long track; also as the icon button.
+    size(&wid, 1280, 800);
+    press(&app, &wid, "hide_all");
+    pick(&mut app, &wid, &mut collapsed, "long song", PL_STEMS);
+    press(&app, &wid, "hide_all");
+    for tree in [false, true] {
+        if tree {
+            app.key(&wid, "ctrl+l");
+            app.wait_contains("player tree collapsed=false");
+        }
+        // Cancelled at once, so nothing is stored and the button says "Sync tab" again. The sync is short:
+        // no waiting for the layout between the click and the shot.
+        let button = point(&tab_layout(&app), "tab_sync");
+        app.skip_seen();
+        at(&app, &wid, button);
+        app.wait_contains("calliope: tabsync start ");
+        app.wheel(&wid, 600, 792, false, 0);
+        shot(&shot_name(if tree { "progress-tree" } else { "progress" }));
+        at(&app, &wid, button);
+        app.wait_contains("calliope: tabsync cancelled");
+    }
     finish(&app);
 }

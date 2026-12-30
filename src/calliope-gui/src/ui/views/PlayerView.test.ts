@@ -359,6 +359,24 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     return left;
   };
 
+  it('logs where the Sync button is, for the GUI tests', async () => {
+    const real = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      return this.getAttribute('data-testid') === 'tab-sync' ? new DOMRect(500, 40, 100, 40) : real.call(this);
+    };
+    try {
+      await show();
+      // Another hide state logs the layout again.
+      ui.playerHidden = 'all';
+      await waitFor(() => {
+        const lines = calls.filter((c) => c[0] === 'frontend_log').map((c) => String(c[1].message));
+        expect(lines.findLast((l) => l.startsWith('player layout '))).toContain(' tab_sync=550,60 ');
+      });
+    } finally {
+      Element.prototype.getBoundingClientRect = real;
+    }
+  });
+
   it.each(['none', 'all'] as const)('every key of the spec acts from the page (hidden: %s)', async (hidden) => {
     ui.playerHidden = hidden;
     await show();

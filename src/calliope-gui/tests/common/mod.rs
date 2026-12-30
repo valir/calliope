@@ -66,6 +66,8 @@ pub struct App {
     /// `CALLIOPE_E2E_TAG` value: every process carrying it in its environment is killed on drop.
     tag: Option<String>,
     lines: Arc<Mutex<Vec<String>>>,
+    /// When each of `lines` arrived.
+    stamps: Arc<Mutex<Vec<Instant>>>,
     seen: usize,
 }
 
@@ -102,22 +104,34 @@ impl App {
         let lines = Arc::new(Mutex::new(Vec::new()));
         let err = child.stderr.take().unwrap();
         let l2 = lines.clone();
+        let stamps = Arc::new(Mutex::new(Vec::new()));
+        let s2 = stamps.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(err).lines().map_while(Result::ok) {
                 eprintln!("[app] {line}");
-                l2.lock().unwrap().push(line);
+                let mut l = l2.lock().unwrap();
+                s2.lock().unwrap().push(Instant::now());
+                l.push(line);
             }
         });
         App {
             child,
             tag,
             lines,
+            stamps,
             seen: 0,
         }
     }
 
     pub fn all_lines(&self) -> Vec<String> {
         self.lines.lock().unwrap().clone()
+    }
+
+    /// The lines with the time each one arrived.
+    pub fn timed_lines(&self) -> Vec<(Instant, String)> {
+        let l = self.lines.lock().unwrap();
+        let s = self.stamps.lock().unwrap();
+        s.iter().copied().zip(l.iter().cloned()).collect()
     }
 
     /// Waits for a new line (after those already consumed) matching `pred`.
