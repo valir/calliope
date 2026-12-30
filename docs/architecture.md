@@ -4,8 +4,8 @@
      features, so each new feature stays consistent with the previous ones. You can edit
      it too; the architect treats your edits as decisions. -->
 
-**Paths in this document.** The repository is a Cargo workspace of three crates in
-`src/calliope-gui/`, `src/calliope-lib/` and `src/calliope-stems/`. Paths that start with
+**Paths in this document.** The repository is a Cargo workspace of four crates in
+`src/calliope-gui/`, `src/calliope-lib/`, `src/calliope-tabsync/` and `src/calliope-stems/`. Paths that start with
 `src/calliope-<crate>/` are relative to the repository root, and so are `target/`, `docs/` and
 `specs/`. All other paths (`src/*.rs`, `src/ui/...`, `tests/...`, `build.rs`,
 `tauri.conf.json`, `package.json`, `capabilities/`, `dist/`, `node_modules/`) are relative to
@@ -60,6 +60,9 @@ the GUI crate, `src/calliope-gui/`.
 | calliope-gui (metronome) | Laptop | Synthesised click (own sound), count-in plan (at `bpm × speed`), placing clicks in an output block, `section_clicks` (the song's click list: beats of sections whose metronome is on, with each section count-in replacing the clicks before that section; skipped at the end of a repeating loop) | Rust, pure | `src/metronome.rs` |
 | calliope-gui (tablatures) | Laptop | `tablature.json` schema 1 (active tab, zoom, lane per tab; lenient read, unknown keys kept, newer schema never overwritten) and its commands: the bytes of a listed tab (at most 8 MiB), the view state, adding a tab from the Player. Knows nothing about what is inside a tab (gui-tablatures) | Rust + serde | `src/tablature_state.rs`, `src/tablature_ipc.rs`, `Repository::add_tablature` |
 | calliope-gui (tab renderer) | Laptop (webview) | `tab-sheet.ts`, the only module that knows alphaTab: parses a tab, lists its lanes, lays one lane out as whole rows, draws a row, gives the place of each bar. `tab-svg.ts` makes a row's SVG safe and CSP-clean; `tab-format.ts` recognises the format by the first bytes; `tab-paging.ts` holds the paging and zoom rules (gui-tablatures) | TypeScript + `@coderline/alphatab` (MPL-2.0), loaded on demand | `src/ui/lib/tab-*.ts` |
+| calliope-tabsync (tab matching) | Laptop | gui-tablature-sync: finds the time of every played bar of a tab in the track's stems: checks the untrusted events, audio and tab features at 50 frames per second, tempo and key search, coarse pass (5 per second, with jumps at bar lines) and fine pass of dynamic time warping, bar times, the "does it fit" limits, red notes (`judge`), points set by hand. Pure: samples in, times out; no files, no Tauri. A crate of its own for `opt-level = 3` in dev and tests; feature `synth` = the generated test band | Rust, `realfft` (MIT) | `src/calliope-tabsync/` |
+| calliope-gui (tab sync) | Laptop | gui-tablature-sync: the sync job (one at a time, own thread, progress, cancel, keeps the features of the last synced tab), its commands, and the `sync` entry of a tab in `tablature.json`, bound to the content of the tab and of the audio files | Rust | `src/tab_sync_job.rs`, `src/tab_sync_ipc.rs`, `src/tab_sync_store.rs` |
+| calliope-gui (tab following) | Laptop (webview) | `tab-events.ts`: a tab as events in played order, by alphaTab's `MidiFileGenerator`; `tab-follow.ts` (pure): which bar at which time, which pass; `tab-sync.svelte.ts`: state of the sync; cursor, clicks and red notes in `TabRows.svelte` / `tab-sheet.ts` | TypeScript | `src/ui/lib/tab-{events,follow,sync.svelte}.ts` |
 | calliope-gui (player engine) | Laptop | Player sessions: one decoded source, a callback-owned `Engine` (playback, count-in, loop repeats, metronome, fades; bypass mode at 100 % and stretch mode otherwise: song-time timeline delayed by the stretcher latency, clicks and wraps placed at the heard song position, crossfade into stretch mode; the speed-training run with per-pass speeds switched at the loop start) fed by a bounded command channel, the track speed (`speed` actions, refused during a training run), transport + scrub rule, events, debounced `player.json` writes, `edit_sections(id, SectionEdit)` (Player tempo-section edits, section flags and names applied live: new click grid, loops re-snapped, debounced write; stale-index guard), `jump_section` (instant jump to a section's start or last bar), `jump_to(id, ms, beat)` (gui-player-transport: To start and the waveform click; an instant `Cmd::Jump`, to the nearest beat when `beat` and there is a tempo, clamped to the song and the floor), the grid sent to the engine is `section_clicks` (re-sent when the repeating loop changes; the engine's metronome flag only means "has a tempo" since gui-player-tempo-sections phase 3), the Play pre-roll comes from the Count In of the section under the playhead and loop Play's from the loop's Count-In, `release(id)` (flush + close + `closed` event when the Editor writes the tempo), `release_for_audio(id)` (the same before a backing file is replaced: no newer-schema refusal, read-only sessions close without a flush, a pending open of the id is cancelled; the app's `PlayerFileGate` in `player_ipc.rs` runs the file swap inside the same `PlayerHost` lock), `finish_open` re-reads a `player.json` changed since its off-lock load; the playback floor (gui-first-beat): every position the manager sets is clamped to the first beat when it is set (`Session::floor`, loop starts too, the end-of-track restart; the engine gets it as `Cmd::SetStart`), `place_first_beat(id, ms, Auto|Button)`, `first_beat_input`, the first bar's move (`SectionEdit::Move` index 0); the section BPM detection run (gui-section-bpm-detect, child module `player_bpm`): owned by the session (dropped = cancelled with it), started with refusals checked under the lock, cancelled at once, reaped in `tick` and applied through `edit_sections(SectionEdit::Bpm)` only when the section is unchanged; snapshot `read_only` and `bpm_detect`; `loop_take(id)` (gui-loop-export-tascam: the current loop of the selected source for an export, refused without a session, while a source loads, without a loop or without its end) | Rust (std threads) | `src/player.rs`, `src/player_bpm.rs` (+ `src/player_tests.rs`) |
 | calliope-gui (frontend) | Laptop (embedded webview) | Navigation shell, views (Library: track tree (album / track order, "3. Title" labels; Library only: pointer drag and drop and Alt+Up/Down reordering, a Delete icon button and the Delete key for tracks and albums) + track pane (read-only Position; read-only export rows "RC-5" / "RC-500" / "Tascam" / "MP3" / "OGG" for the kinds recorded; band/album edits rename the whole band/album after a confirmation, planned by `library-rename.ts`); Import: stem extraction steps (the source page and the batch progress show the Normalizing step with a bar; the edit pane's Loudness row and the batch lists show the import's loudness result, `importLoudnessText` in `loudness-format.ts`; gui-import-normalize); Editor: shared track tree + stem mixer + Mix lane with the mix waveform (tempo sections, draggable changes), Autodetect BPM, and the Save row (Save, Normalize (gui-backing-normalize), the target or the progress; the running job's button reads Cancel; the loudness result line); Player: shared track tree (Ctrl+L rail) + header row (source dropdown, title, status of hidden panels, all the pane's messages), tablature box (gui-tablatures), canvas waveform (loops + editable tempo sections incl. the first bar: a click outside markers and labels selects the section and jumps to the nearest beat, or to the clicked position without a tempo (gui-player-transport, Player only, `onseek`); drag, keys (the drag readout also shows for key moves, 1.5 s after the last key), BPM label overlay; the lead-in before a set first beat dimmed, also in the Editor), under the waveform three full-width groups, one below the other: Sections, two rows (gui-loop-export-tascam): the BPM group, the section name box and the Start controls, then Add, Remove, ×2, ÷2, Prev, Start, End, Next (gui-first-beat-tuning: Prev / Next jump to the neighbouring section's start); the section's Click / Count In toggles and the status, then the message line; the Start controls are the target section's offset field (1/64 beats from the drag readout's reference, unit "/64", with the time), Find start (first section only) and Detect BPM (gui-section-bpm-detect: the section under the playhead; it reads Cancel while running; status in the message line); no global metronome; then Loops, two rows: the loop list and range, then Play, Loop On, Count-In, "Training…" (opens the speed-training popover), "To Tascam" (Cancel while a Tascam export of either kind runs; a whole track shows only "Exporting track... <p> %", never its result) with its folder button, and the status (loop error, export progress, training progress or short export result); a container query on the control area (1760 px) puts Sections and Loops side by side in wide windows; the pane's messages, including the full export result (`loop-export.svelte.ts`), show in the header row, then Playback at the bottom (transport: To start, Rew, Play/Pause, FF, the time box and the slider (gui-player-transport); then the Speed group: `-`, % box, `+`, Reset and the played-BPM readout, wrapping to a second line in narrow panes); the Player's keys from `player-keys.ts`); Export: shared track tree (read-only) + export pane (band/album/title, source and count-in lines, the "Slow count-in (half tempo)" switch under them (gui-export-slow-count-in: per track, saved at once, disabled while a dialog, an overwrite question or an export is open), the "Export..." group, a two-column grid (gui-export-rc500; one column below a 576 px wide group): to BOSS RC-5 | to BOSS RC-500 (with the Track 1 / Track 2 radios), each with its Memory row (the box filled from the track's record, and Change... once that kind has a quick folder), its reserved "To: <folder>" row (gui-export-rc5-quick: the folder the next export of that kind uses without the dialog, during this visit of the view) and its "Last: ..." line; then Tascam ("to Tascam", with Change... and "To: <drive>" while a drive is in use (`ex.tascamDir`, from `export_info`, a plan or Change...), and its "Last: ..." line) | MP3 file and OGG file side by side over their two "Last: ..." lines; the Tascam, MP3 and OGG "Last:" lines take two lines at most, a path over 50 characters loses the end of its folder part (`shortPath` / `lastShort`, `export-format.ts`) and the whole text is the tooltip (gui-export-tascam); the result of a `tascam-loop` job is not shown here; the `export geometry` probe for GUI tests; progress + Cancel, result line, the "export info wasn't saved" line, overwrite confirmation); Settings), theme, keyboard shortcuts (Alt+1..Alt+7) | Svelte 5 + TypeScript + Vite 8, shadcn-svelte (bits-ui, Tailwind v4), Inter font; built to `dist/` and embedded at compile time | `src/ui/` |
 | calliope-lib (shared lib) | Laptop + archserver | "calliope-stems API v1" types, validation (incl. the beats document, `check_beats`), FLAC STREAMINFO parser, FLAC audible-time scan (`flac_level`: 100 ms windows, RMS of the loudest channel above `AUDIBLE_LEVEL_DBFS = -40`, integer sum-of-squares comparison, peak for display; no 15 s decision), HTTP client (feature `client`), child-process runner (argv only, process group, PDEATHSIG, cancel; stdin closed, or piped with `spawn_with_stdin`). No Tauri/GTK | Rust; `serde`, `libc`, `claxon`, `ureq` 3 without TLS (feature) | `src/calliope-lib/` |
@@ -118,6 +121,9 @@ the GUI crate, `src/calliope-gui/`.
     `tauri::ipc::Response`, only a regular file listed in the track, at most 8 MiB), `get_tablature_view(id) -> TabView{active, zoom,
     lanes: {name: index}, note}`, `set_tablature_view(id, change: {active?, zoom?, lane?: {name, lane}}) -> TabView`, `add_tablature(id) ->
     Option<{root, track, name}>` (dialog and copy in one step, no revision needed); `set_player_hidden(hidden) -> Settings`;
+    tab sync (gui-tablature-sync plan §2.13, in `src/tab_sync_ipc.rs`): `get_tab_sync(id, name) -> SyncState{view, note, running}`,
+    `start_tab_sync(id, name, events, keep, progress)`, `cancel_tab_sync()`, `set_tab_point(id, name, events, bar, ms|null, progress)`; the results
+    come over the `progress` channel (`progress | done | failed | cancelled`);
     edge-AI and import (gui-stem-extraction plan §2.10): `set_edge_ai_url(url)`, `set_keep_original(keep)`,
     `check_edge_ai()`, `check_tools()`, `prepare_url_import(url)`,
     `start_url_import(url, resume, events)`, `pick_import_file(kind: audio|video|directory, typed) -> Option<PickedFile{path, name}>`
@@ -541,7 +547,7 @@ the GUI crate, `src/calliope-gui/`.
 ## Repository layout
 
 ```
-Cargo.toml                workspace only: members = the three crates below,
+Cargo.toml                workspace only: members = the four crates below,
                           default-members = calliope-gui, resolver 2
 Cargo.lock, target/       one lock (committed) and one build dir for the whole workspace
 specs/, docs/             specs, plans, architecture, UI guide (docs/ui.md), licences (docs/licences.md)
@@ -566,7 +572,7 @@ src/                      ALL source (owner requirement), one folder per crate
                           audio_out, editor (+ editor_tests), backing_render (+ backing_render_tests), loudness (+ loudness_tests),
                           backing_normalize (+ backing_normalize_tests), tempo_map,
                           player_state, player_source, metronome, player (+ player_tests),
-                          player_ipc, tablature_state, tablature_ipc, mix_waveform, tempo_detect, tempo_store,
+                          player_ipc, tablature_state, tablature_ipc, tab_sync_store, tab_sync_job, tab_sync_ipc, mix_waveform, tempo_detect, tempo_store,
                           beat_detect (+ beat_detect_tests), section_bpm (+ section_bpm_tests), player_bpm,
                           first_beat, speed, stretch, wav, loop_cut, export_rules,
                           export_audio, export_job (+ export_job_tests), export_ipc, export_record, ...)
@@ -590,7 +596,7 @@ src/                      ALL source (owner requirement), one folder per crate
                           library-rename.ts (band/album rename plans), library-ops.svelte.ts (reorder/delete actions),
                           url-check.ts, import-state.svelte.ts, editor-state.svelte.ts, time-format.ts,
                           player-state.svelte.ts, player-messages.svelte.ts, player-keys.ts, tab-state.svelte.ts,
-                          tab-sheet.ts, tab-svg.ts, tab-format.ts, tab-paging.ts, export-state.svelte.ts, export-format.ts, loudness-format.ts, bar-format.ts, bpm-format.ts, speed-format.ts, waveform-geometry.ts,
+                          tab-sheet.ts, tab-svg.ts, tab-format.ts, tab-paging.ts, tab-events.ts, tab-follow.ts, tab-sync.svelte.ts, export-state.svelte.ts, export-format.ts, loudness-format.ts, bar-format.ts, bpm-format.ts, speed-format.ts, waveform-geometry.ts,
                           utils.ts, components/ui/ = shadcn components owned by us),
                           *.test.ts next to the code
     dist/                 generated by `vite build`, gitignored, embedded into the binary
@@ -609,6 +615,9 @@ src/                      ALL source (owner requirement), one folder per crate
                           bin/yt-dlp (Python 3 stdlib)
   calliope-lib/           shared library (package calliope-lib, lib calliope_lib): Cargo.toml,
                           src/{lib,stems_api,stems_client,flac_level,process}.rs, tests/; no Tauri
+  calliope-tabsync/       matching a tab with a recording (package calliope-tabsync): Cargo.toml,
+                          src/{events,stft,features,coarse,fine,bars,align,judge,points,synth}.rs,
+                          examples/align.rs (matches one song from the command line, writes nothing); no Tauri
   calliope-stems/         the edge-AI stems server: Cargo.toml, src/*.rs, tests/conformance.rs,
                           separators/audio-separator.sh, trackers/beat-this.sh,
                           deploy/calliope-stems.service, README.md;
@@ -644,7 +653,7 @@ the server out of the GUI.
   release build fails (naming `npm run build:app`).
   Vite/Vitest cache lives in the GUI crate's `node_modules/.vite` (`cacheDir`), not in `src/ui/`,
   because build.rs watches `src/ui`.
-- The workspace `Cargo.toml` builds `claxon`, `flacenc`, `ebur128` and `signalsmith-stretch` (its vendored C++ is compiled by the
+- The workspace `Cargo.toml` builds `calliope-tabsync` with its FFT, `claxon`, `flacenc`, `ebur128` and `signalsmith-stretch` (its vendored C++ is compiled by the
   crate's build script with the package's opt-level) with `opt-level = 3` even in the dev profile, so debug builds and
   tests decode/encode/measure/stretch audio at a usable speed.
 - Dev: `npm run dev:app` (= `tauri dev --config tauri.dev.conf.json`, with `@tauri-apps/cli`
@@ -678,6 +687,10 @@ the server out of the GUI.
   WebKitGTK's `deltaY` of a notch grows with the window's height. With panels hidden the rows area (not the box) has a
   minimum height of 10.75 rem. A tab is read and parsed again when the track's `revision` changes, so that a file the
   Library updated under the same name is shown anew.
+- Tablature that follows (gui-tablature-sync): cursor, tint and point markers lie **under** the row's SVG, so nothing ever covers alphaTab's
+  logo; clicks are handled on the row. Red (`#ff5c5c` dark, `#dc2626` light) means "does not fit the recording", blue is the cursor, amber stays the app's accent.
+  Colours of notes go through alphaTab's `NoteStyle` and a repaint of the row, never through its SVG group names.
+  For the place of the music use `heard_ms` of the transport (what is heard now), not `position_ms` (what was given to the sound card).
 - Theme: `.dark` class on `<html>` (static in `index.html`, so first paint is dark), toggled
   by `src/ui/lib/theme.ts`. Tokens live in `src/ui/app.css` (shadcn neutral + amber accent).
 - Shared UI state: `src/ui/lib/app-state.svelte.ts` (module-level `$state`). Views go in
@@ -824,6 +837,10 @@ the server out of the GUI.
   RMS" across speed changes, wraps and training passes; `tests/player_realtime.rs` counts Rust allocations on the render
   thread (must be zero after construction; C++ allocations are covered by code reading). At 100 % the engine stays
   bit-exact. Listening quality is a manual check.
+- **Tab sync** (gui-tablature-sync): `calliope-tabsync`'s feature `synth` makes a band with a known, wandering tempo (events, bar times, one track per
+  stem); all bars must come back within 50 ms. The GUI crate writes its FLAC stems from the same generator and `tablature/sync-events.json` (our own music).
+  Real songs never enter the repository: `examples/align.rs` compares them with the owner's trial outside of it, run by the orchestrator. The output's delay is
+  tested with a fake clock (`OutputHandle::clock`); the real one is a manual check.
 - **Library order and delete** (gui-library-album-order): planners are pure TS (`library-order`, `library-rename`) tested in
   vitest; component tests drive pointer drags with `fireEvent` on `window` and stubbed `getBoundingClientRect`. GUI tests
   use seeded temp repositories (`tests/common` `seed_dirs`: only the given schema-2 tracks), drag with `drag_xy`
@@ -2281,3 +2298,27 @@ the full status and title. A message takes the title's place, so the tab never m
 ### 2026-12-29: Player keys: one table, matched by character; a control keeps only the keys it uses   (feature: gui-tablatures; plan §2.9; keys confirmed by the owner)
 Replaces the rule that any focused control keeps every plain key. Changed on purpose: Backspace on the waveform resets the speed (Delete removes a section), Space in the track
 tree plays (Enter opens), a mouse click on a button gives the focus away. Stop is pause plus the existing "To start"; "To start" alone still keeps playing.
+
+### 2026-12-30: A tab is matched with the stems in the app, by signal processing, in a crate of its own   (feature: gui-tablature-sync; plan §2.1-2.4)
+Chroma, note onsets and drum onsets of the tab are matched with those of the stems by dynamic time warping, each lane with its own stem; tempo and key are searched; parts missing on either
+side are skipped at bar lines. Rust on the laptop's CPU: 3 to 6 s of computing for songs of 4.5 to 6 minutes on the server (laptop not measured).
+- **Why not the server** (the owner allows it where heavy inference needs it): there is none. The upload of 55 to 102 MB would take about as long as the matching, the app deletes the stems there after an import, and it would need the
+  network. MuScriptor's notes were tried for the red notes: 6 to 34 % of the right notes would be red.
+- **Why a crate:** `opt-level = 3` for its tests, and a command-line example that proves it on real songs before any interface exists.
+- **Events come from alphaTab's `MidiFileGenerator`** in the webview (repeats and endings played out), as untrusted input with limits. No second parser in Rust.
+- **`realfft`** (MIT) is the FFT; no resampler (frames are placed by time).
+- **A tab that does not fit is refused** by comparing its score with that of the same tab in eleven other keys: independent of how full the tab is. Plain score limits failed for tracks without stems.
+
+Alternatives: the Player's tempo map (up to 28 beats off by the end of a song); a beat tracker (knows no bars of the tab); a transcription model.
+
+### 2026-12-30: The sync is stored in the tab's entry of `tablature.json`, bound to content   (feature: gui-tablature-sync; plan §2.12)
+Start of every played bar in ms, points set by hand, red notes; about 5 to 15 kB. It counts only while the tab's bytes and the audio files it was made from are the same (FNV-1a; the MD5 in the FLAC header). So Update in the Library
+under the same name removes it without the Library knowing about it. The file's schema stays 1: older versions keep unknown keys.
+
+### 2026-12-30: The transport also tells what is heard now (`heard_ms`)   (feature: gui-tablature-sync; plan §2.9)
+`position_ms` is the end of the last block given to the sound card and stays the position for everything else. `heard_ms` takes off the output's delay, from cpal's time stamps, and handles speed, loop wraps and jumps. Backends without a clock
+(tests) give the position. Anything that must agree with the ear uses `heard_ms`.
+
+### 2026-12-30: Red is for chords by pitch and for whole bars by time   (feature: gui-tablature-sync; plan §2.6)
+Measured on eight songs: whether a note's pitch sounds can be judged (0.7 % of the right chords red), whether a single note is in time cannot (AUC 0.48 to 0.77), a bar with its neighbours can (0.5 % of the right bars red). Set for few false alarms, so most of what is wrong is not
+marked: in altered tabs 21 % of the bars that came out wrong were. A match that is one repeat off sounds right and cannot be seen; that is what points set by hand are for.

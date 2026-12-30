@@ -72,7 +72,8 @@ Eight of the owner's tabs (full band, `.gp`) against the stems of the same songs
 - **A tab of the solo alone** found its place (146 to 228 s; the owner's loop is 145 to 230 s), but only after trying other tempos: its file says
   120 BPM. The method must try a range of tempos.
 - Not tested: a tab of another version, in another key, or with a missing section.
-- The owner has not yet said whether the clicks in `listen/` land on the bar lines.
+- **By ear** (owner, 2026-12-30): the click tracks in `listen/` (Sea Of Madness, 2 Minutes To Midnight, Wasted Years, Only The Good Die
+  Young) "sound right".
 
 ## Requirements (proposed)
 <!-- Numbered, specific, testable. "The CLI must …", "When X happens, …". -->
@@ -86,7 +87,8 @@ Eight of the owner's tabs (full band, `.gp`) against the stems of the same songs
 5. **Click a bar** to move the playback there.
 6. **Correct by hand:** the player can say "this bar starts here" at the playback position. Such a point is kept, and the
    bars around it are matched again up to the neighbouring points.
-7. **Doubtful parts are shown:** bars that match badly are marked, and the result says how many there are. When
+7. **Doubtful parts are shown:** notes that look out of sync are drawn in another colour, red for instance (owner,
+   2026-12-30), and the result says how many bars have them. When
    nothing fits, it says so and saves nothing.
 8. **Repeats** are followed as they are played.
 9. **Saved with the track,** one sync per tab file, for all its lanes. Replacing the file removes its sync.
@@ -103,4 +105,7 @@ Eight of the owner's tabs (full band, `.gp`) against the stems of the same songs
 ## Open questions
 <!-- Things you haven't decided yet. The architect will ask about anything else it finds. -->
 
-1. Should a tab be synced automatically when it is added, once this proves reliable? Proposed: button only at first.
+None. Answered by the owner on 2026-12-30:
+
+1. No automatic sync when a tab is added: button only, until it has been used on more songs.
+2. Tabs with one guitar are synced too, with a note to check them by ear.
