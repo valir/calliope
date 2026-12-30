@@ -208,11 +208,29 @@ The Player shows the selected track's tab above the waveform, also for a track w
   TuxGuitar, save it as `.gp5` and add that file.
 * Only tablature with rhythm marks is drawn. Lanes without strings, such as drums, are not offered. With several
   lanes a second dropdown chooses one; at first it is the first guitar.
-* `-` and `+` zoom (50 to 200 %). The wheel and Page Up / Page Down move through the tab by whole rows. The tab
-  does not follow the music.
+* `-` and `+` zoom (50 to 200 %). The wheel and Page Up / Page Down move through the tab by whole rows. Once synced
+  (below), the tab follows the music.
 * "Hide panels" hides Sections and Loops, "Hide all" also the waveform and Playback; the header row then shows the
   loop and, with Hide all, playing or paused, position and speed. This is remembered for all tracks. The file shown,
   the lane of each file and the zoom are remembered per track.
+
+#### Tab sync
+
+"Sync tab" compares the notes of the tab with the track's stems (without stems: with the plain audio or the original
+mix) and finds the time of every bar, on this computer; no server and no network. It takes a few seconds, shows its
+progress, can be cancelled, and playback goes on. The result is saved per tab file in `tablature.json` and counts as
+long as the tab and those audio files are unchanged. A tab that does not fit the recording is refused.
+
+* A blue cursor shows what is heard and the row being played stays on top. Wheel or Page Up / Down while playing stops
+  that; `F`, "Follow", a click on a bar or the next Play starts it again.
+* A click on a bar plays from there (in a repeat: the pass nearest to the present position).
+* If a bar is off, say where it starts: `D` for the bar line at the cursor, Shift + click for that bar, `U` to undo.
+  The bars around it are matched again. For an exact point, pause and move the position with the mouse wheel over the
+  time box first.
+* Red notes mean "look here": the pitch is not heard, or the bar may be out of time or is not in the recording. **No
+  red does not mean right**; most wrong bars are not marked, a riff one repeat off cannot be seen at all.
+* Tabs with one guitar only and no drums are much less exact ("Few instruments to compare: check it by ear.").
+  Without stems a right tab may be refused.
 
 ### Player keys
 
@@ -236,6 +254,9 @@ Press `?` in the Player for this list. The keys work with panels shown or hidden
 | M | metronome of the section |
 | `+` / `-` | zoom the tab |
 | Page Up / Page Down | move through the tab |
+| D | synced tab: the bar at the cursor starts here |
+| U | synced tab: undo the last point |
+| F | synced tab: follow the music |
 | H | hide all / show all |
 
 A focused control keeps the keys it uses itself (a button Space and Enter; a dropdown, slider, the waveform and the
@@ -431,8 +452,20 @@ src/ui/lib/app-state.svelte.ts     shared rune state
 src/ui/lib/utils.ts                shadcn cn() helper
 src/ui/lib/components/ui/          shadcn-svelte components
 src/ui/**/*.test.ts                vitest tests next to the code
+scripts/                           test-gui.sh (GUI tests), tab-events.mjs (a tab file's notes as played, as JSON)
 tests/                             cargo tests (cli, frontend, acceptance, gui_*); also the shared
                                    test fixtures and stubs used by calliope-lib and calliope-stems
 ```
 
-Sibling crates: `../calliope-lib/` (shared library) and `../calliope-stems/` (edge-AI stem server).
+Sibling crates: `../calliope-lib/` (shared library), `../calliope-tabsync/` (matches a tab with a recording) and
+`../calliope-stems/` (edge-AI stem server).
+
+To try the matching without the app (writes nothing; the first command needs Node 22.18):
+
+```bash
+node scripts/tab-events.mjs <tab file> > /tmp/events.json
+cargo run --release -p calliope-tabsync --example align -- /tmp/events.json <folder with guitar.flac, bass.flac, ...>
+```
+
+The example's options (`--full-audio`, `--reference`, `--bars`) and output are described at the top of
+`../calliope-tabsync/examples/align.rs`.

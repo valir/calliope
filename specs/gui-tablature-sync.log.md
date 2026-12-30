@@ -15,3 +15,5 @@ task 8 | the job and the commands | implementer (sonnet), bar numbers in point m
 task 12 | sync state, button, panel | implementer (sonnet) | done; layout not seen on a real screen yet (task 14)
 task 13 | cursor, rows, clicks, keys | implementer (sonnet) | done; a flaky test of the stems server fixed beside it
 task 14 | on the real screen | implementer (sonnet) | done, gui_player_e2e 21 of 21; cursor 7 to 25 ms after the sound at 100 and 50 %, sync while playing without a gap, exit while syncing 0.1 s; fixed: the top row wrapped at 1280x800, Space after the Sync panel; Shift + click also places a bar without a time; the moving cursor costs 26 points of one core with software rendering
+task 15 | documentation | implementer (sonnet) | done; the panel's hint corrected (there are no nudge buttons, it is the wheel over the time)
+GUI suite | all tasks | orchestrator | 91 of 91 (before the hint's text was changed); headless suite: 1231 UI, 1782 Rust tests

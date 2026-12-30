@@ -447,14 +447,15 @@
   A wheel notch is one row in every window size.
 - (gui-tablatures) **Tablature box.** It takes the space between the header row and the waveform, with a solid
   border (test id `tab-box`). Its top row (controls 2.75 rem high): the file dropdown, "Add tablature", the lane
-  dropdown (only with more than one lane), `-`, the zoom in percent and `+` (50 to 200 % in steps of 10), and at
+  dropdown (only with more than one lane), `-`, the zoom in percent and `+` (50 to 200 % in steps of 10), the sync
+  button (see the gui-tablature-sync bullets), and at
   the right "Hide panels" / "Show panels" and "Hide all" / "Show all". Without a tab the row reads "No tablature
-  for this track." with "Browse...". Below 50 rem of box width "Add tablature" and the hide buttons are icons with
-  the same label and title; below 26 rem the row wraps into two. "Browse..." and "Add tablature" are disabled while
+  for this track." with "Browse...". By box width, buttons become icons with the same label and title: "Add
+  tablature" below 56 rem, the sync button and the hide buttons below 50 rem; below 26 rem the row wraps into two. "Browse..." and "Add tablature" are disabled while
   the Library edits the track (title "Finish editing the track in the Library first").
   - Under the top row are whole rows of the tab only, tablature with rhythm marks. The wheel moves one row per
     notch, Page Down / Page Up by what fits; zoom, resizing and hiding keep the first bar of the top row in the top
-    row. With no room for one row the box says "No room for a row of the tab." and what helps (if there is room for
+    row (a synced tab that follows the music shows the cursor's row there instead). With no room for one row the box says "No room for a row of the tab." and what helps (if there is room for
     that line): "Hide the panels (H) or zoom out.", with panels hidden "Hide all (H) or zoom out.", with all hidden
     "Zoom out."; with the panels shown, "Hide panels" is amber.
   - A file that cannot be shown stays in the dropdown; the box says why in the destructive colour (in the header
@@ -470,7 +471,8 @@
   paused, position and duration, speed, then the loop status; the title on the second line. Chips are always there,
   amber when on. Below 50 rem the loop's times and the duration are left out.
   - All messages of the Player are here, in place of the title: loading, load and audio errors, `player.json` and
-    `tablature.json` notes, the export result, Browse / Add errors and, while their panel is hidden, what Sections,
+    `tablature.json` notes, the export result, Browse / Add errors, the tab sync's result, errors and notes and,
+    while their panel is hidden, what Sections,
     Loops or Playback would say. One message in A takes up to two lines; otherwise one line, joined with " · ".
     The tooltip has the whole text.
 - (gui-tablatures) **Player keys** (the same list opens with `?`). They work with panels shown or hidden.
@@ -493,6 +495,9 @@
   | M | metronome of the section |
   | `+` (or `=`) / `-` | zoom the tab (only while a tab is shown) |
   | Page Up / Page Down | move through the tab (only while a tab is shown) |
+  | D | synced tab: the bar at the cursor starts here |
+  | U | synced tab: undo the last point |
+  | F | synced tab: follow the music |
   | H | hide all / show all |
   | `?` | the list of keys |
 
@@ -513,3 +518,53 @@
 
   - A mouse click on a button gives the focus away (not one that opens a popover or list), and so does closing a
     dropdown, so that Space plays again. A button reached with Tab keeps Space.
+- (gui-tablature-sync) **Sync button**, after the zoom. One button of fixed width (8 rem; an icon button below
+  50 rem of box width), so that the progress moves nothing:
+
+  | State | Text | Title | A click |
+  |---|---|---|---|
+  | not synced | "Sync tab", amber outline | "Sync tab", or why the stored sync is not used | starts the sync |
+  | running for this tab | "Cancel 45 %" (icon button: "45 %") | "Cancel" | cancels |
+  | synced | "Sync" with a chevron | "Synced with the recording" | opens the panel |
+  | synced, not following | "Follow" | "Follow the music" | follows again |
+
+  "Sync tab" and "Sync" are disabled, with the reason as title: "Finish editing the track in the Library first",
+  "Another sync is running.", "The tab cannot be shown.", "This track has no audio.", or why the tab's notes cannot
+  be compared (over 30 minutes, too many bars or notes, a tempo outside 10 to 1000 BPM). Playback goes on during a
+  sync. Another track or view does not stop it: it saves to its own track, and its message shows when that tab is
+  on the screen.
+- (gui-tablature-sync) **Messages** of the sync are in the header row. After a sync: "Synced: 203 bars. In this lane
+  4 have red notes." ("1 has", "no bar has"), then, where they apply, "The tab is written 1 semitone higher than the
+  recording." and "Few instruments to compare: check it by ear." (the panel repeats all three; the message goes
+  when the panel is opened). Errors there include "This tab does not fit the recording. Nothing was saved.",
+  "Nothing in this tab can be compared with the recording.", "The track was changed meanwhile. Sync again.", "The
+  recording is longer than 20 minutes." and "Bar 17 cannot start here: bar 12 is set to 0:42.3."; a stored sync
+  that is not used says "The recording has changed. Sync again." or "This sync was made by a newer version."
+- (gui-tablature-sync) **Panel** (26 rem popover under "Sync"): the result lines; "Set by hand:" with one line per
+  point ("bar 96 (2nd time)  2:51.020") and a remove button (title "Remove this point"); "D: the bar at the cursor
+  starts here. Shift + click: that bar. U: undo."; "For an exact point, pause and turn the mouse wheel over the time first."; a switch
+  "Follow the music"; and "Sync again". With points set by hand, "Sync again" asks ("2 points were set by hand."):
+  Cancel (focused), "Remove them", "Keep the 2 points" ("Remove it", "Keep the point" for one).
+- (gui-tablature-sync) **Colours.** Red fret numbers (`#ff5c5c` dark, `#dc2626` light) mean "look here". One red for
+  two things, told apart by the pointer's title over the bar: single chords of the shown lane whose pitch is not
+  heard ("Not heard in the recording", guitar and bass lanes only), and all notes of a bar that may be at the wrong
+  time, is followed by a part that is not in the tab, or is not in the recording ("May be out of time"; the last:
+  "This bar is not in the recording. Shift + click: it starts here."). **No red does not mean right**: a riff matched
+  one repeat early or late sounds the same, a single wrong note among right ones is usually missed, and in tests with
+  altered tabs only a fifth of the bars that came out wrong were marked. In a repeat a bar shows the colours of the
+  pass being played, else of the pass a click would go to. Dead notes are red only with their whole bar. Bar numbers
+  stay amber.
+- (gui-tablature-sync) **Cursor** (only after a sync): a 3 px blue line over the staff and a light tint on the bar
+  (`#38bdf8` dark, `#0284c7` light). It shows what is heard, moves evenly in time from beat to beat, waits at the
+  start position during a count-in, stands while paused, waits at the end of a bar that is followed by a part
+  not in the tab, and is absent before the first and after the last bar. A point set by hand is a small blue triangle
+  under the bar line. Cursor, tint and triangles lie **under** the row's drawing, so alphaTab's logo stays complete.
+- (gui-tablature-sync) **Following.** The row being played is on top, also at the end of the tab. The wheel or Page
+  Up / Down while it plays stops the following (the button reads "Follow"); `F`, that button, the panel's switch, a
+  click on a bar, a new sync or the next Play follows again. Paused, one can always look around.
+- (gui-tablature-sync) **Clicks** on a synced tab (none before): a bar plays from its start, in a repeat the pass
+  nearest to the present position; a bar that is not in the recording does nothing. **Shift + click** sets "this bar
+  starts here" at what is heard, and `D` does it for the bar line nearest to the cursor. `U` takes back the last
+  change of a point made since the tab was opened or last synced. A point is exact; the bars between its
+  neighbouring points are matched again. For an exact one, pause, move the position (mouse wheel over the time box,
+  100 ms a notch) and press `D` or Shift + click.

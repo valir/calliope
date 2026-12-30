@@ -202,7 +202,7 @@ again gives the row in 0.5 ms with the number in the new colour. The note's own 
 - **Provable:** the Rust version finds the same bars as the trial (go / no-go, task 5); on generated audio with known times all bars are within 50 ms.
 - **Not provable:** "90 % within 50 ms" on real songs. No bar has been measured by hand. The owner's "sound right" for four songs is a judgement by ear: a click 50 ms late is noticeable, 20 ms is not. The separate checks of
   the trial (drum hits, Beat This) agree, but count within 40 ms of *some* beat.
-- **To measure it:** the owner sets 10 to 20 points in one song, paused and with the nudge buttons (manual check 5). The log prints how far each one was from the matched bar.
+- **To measure it:** the owner sets 10 to 20 points in one song, paused and with the mouse wheel over the time (manual check 5). The log prints how far each one was from the matched bar.
 - **Not met:** tabs with one guitar (72 % agree with the trial) and some tracks without stems. For these the result line adds "Few instruments to compare: check it by ear."
 
 ### 2.8 Points set by hand
@@ -242,7 +242,7 @@ row itself; no element is laid over it. The logo leaves only with its row, as be
 - **Shift + click** on a bar: that bar (nearest pass) starts at the heard position. For when the cursor is in the wrong bar. The pointer's title explains it.
 - **`U`**: undoes the last point, back to the state the tab had when it was opened. The Sync panel lists all points, each with a remove button.
 - A small blue triangle under the bar line marks a point.
-- No snapping to the nearest beat: pressing along with the music is easily 30 to 50 ms off, so the panel advises to pause and use the nudge buttons for an exact point.
+- No snapping to the nearest beat: pressing along with the music is easily 30 to 50 ms off, so the panel advises to pause and turn the mouse wheel over the time (0.1 s a notch) for an exact point.
 
 Free keys used: `D`, `U`, `F` (left: a g i j k o q r v w x y z). They follow the rule of `player-keys.ts`: a control keeps its own keys.
 
@@ -570,7 +570,7 @@ Only calliope-gui on the laptop: `npm run build:app`. The server does not change
 2. Watch the cursor against the drums at 100 %, 70 % and in a loop with count-in. If it is always early or late by the same amount, say by how much: that is the sound card, not the tab.
 3. Scroll away, press `F`; click a bar; click a bar inside a repeat.
 4. "Only The Good Die Young", bars 158 to 181: is any red there wrong? Are there red notes elsewhere that sound right to you?
-5. For the 50 ms: in one song pause at 10 bar lines, set each with the nudge buttons, press `D`. The log shows `moved_ms` for each. Undo them with `U`.
+5. For the 50 ms: in one song pause at 10 bar lines, set each with the mouse wheel over the time (0.1 s a notch) or by typing the time, press `D`. The log shows `moved_ms` for each. Undo them with `U`.
 6. Sync a tab to the wrong song: it is refused and nothing changes.
 7. The tab of the solo alone, and a tab with one guitar: good enough to use?
 8. Read red, blue and amber from where you play, in both themes.
