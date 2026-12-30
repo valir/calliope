@@ -85,6 +85,7 @@ mod tests {
             d.path(),
             json!({"schema_version": 2, "position_ms": 1234, "speed": 0.8, "future": {"a": 1},
                    "tempo": {"beats_per_bar": 3, "segments": [{"start_ms": 500.0, "bpm": 120.0}]},
+                   "bookmarks": [{"n": 3, "ms": 61500.0}],
                    "loops": [{"id": "l1", "start": {"tick": 16}, "end": {"tick": 48}, "repeat": true, "count_in": false}]}),
         );
         let before = FileTempoStore.load("t", d.path()).unwrap();
@@ -100,6 +101,7 @@ mod tests {
         assert_eq!(got, new);
         let v = read(d.path());
         assert_eq!(v["future"], json!({"a": 1}));
+        assert_eq!(v["bookmarks"], json!([{"n": 3, "ms": 61500.0}]));
         assert_eq!(v["speed"], json!(0.8));
         assert_eq!(v["position_ms"], json!(1234));
         assert_eq!(v["tempo"]["segments"][0]["bpm"], json!(90.0));

@@ -41,6 +41,15 @@ impl LoopRec {
     }
 }
 
+/// A bookmark: the digit of its key and a time in the recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Bookmark {
+    pub n: u8,
+    pub ms: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PlayerState {
     pub schema_version: u32,
@@ -50,6 +59,9 @@ pub(crate) struct PlayerState {
     pub speed: f64,
     pub loops: Vec<LoopRec>,
     pub current_loop: Option<String>,
+    /// Sorted by `n`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<Bookmark>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
     /// A newer schema was read: the state is never written.
@@ -67,6 +79,7 @@ impl Default for PlayerState {
             speed: 1.0,
             loops: Vec::new(),
             current_loop: None,
+            bookmarks: Vec::new(),
             extra: Map::new(),
             read_only: false,
         }
@@ -113,6 +126,19 @@ fn parse_loop(v: &Value) -> Option<LoopRec> {
         training,
         extra,
     })
+}
+
+fn parse_bookmark(v: &Value) -> Option<Bookmark> {
+    let o = v.as_object()?;
+    let n = o.get("n")?.as_u64().filter(|n| *n <= 9)? as u8;
+    let ms = o
+        .get("ms")?
+        .as_f64()
+        .filter(|m| (0.0..=MAX_SEGMENT_MS).contains(m))?;
+    let mut extra = o.clone();
+    extra.remove("n");
+    extra.remove("ms");
+    Some(Bookmark { n, ms, extra })
 }
 
 /// Largest accepted tempo-segment start (about 11 days); anything beyond is a damaged file.
@@ -254,6 +280,12 @@ fn from_value(v: &Value) -> PlayerState {
         .and_then(Value::as_str)
         .filter(|id| st.loops.iter().any(|l| l.id == *id))
         .map(str::to_string);
+    if let Some(a) = o.get("bookmarks").and_then(Value::as_array) {
+        st.bookmarks = a.iter().filter_map(parse_bookmark).collect();
+        // stable: of two with the same digit the first stays
+        st.bookmarks.sort_by_key(|b| b.n);
+        st.bookmarks.dedup_by_key(|b| b.n);
+    }
     st.extra = o.clone();
     for k in [
         "schema_version",
@@ -264,6 +296,7 @@ fn from_value(v: &Value) -> PlayerState {
         "metronome",
         "loops",
         "current_loop",
+        "bookmarks",
     ] {
         st.extra.remove(k);
     }
@@ -584,6 +617,60 @@ impl PlayerState {
             l.end = l.end.map(|e| tempo_map::resnap(e, &old, &self.tempo));
         }
         self.sort_loops();
+    }
+}
+
+// ---- bookmarks ----
+
+#[allow(dead_code)] // the session calls these from the next task on
+impl PlayerState {
+    /// Where the bookmark stored at `ms` is shown and jumped to in a recording of `end_ms`: the
+    /// nearest beat, or `ms` without a tempo. None after the end.
+    pub fn bookmark_place(&self, ms: f64, end_ms: f64) -> Option<f64> {
+        if ms >= end_ms {
+            None
+        } else if self.tempo.is_empty() {
+            Some(ms)
+        } else {
+            self.tempo
+                .nearest_beat_ms(ms.max(self.tempo.play_start_ms()), end_ms)
+        }
+    }
+
+    /// Sets or moves bookmark `n` to the place of `ms`; false = it is there already.
+    pub fn set_bookmark(&mut self, n: u8, ms: f64, end_ms: f64) -> Result<bool, String> {
+        if n > 9 {
+            return Err("There are ten bookmarks, 0 to 9".into());
+        }
+        if !ms.is_finite() {
+            return Err("bad position".into());
+        }
+        let ms = ms.clamp(0.0, (end_ms - 1.0).max(0.0));
+        let ms = self.bookmark_place(ms, end_ms).unwrap_or(ms);
+        match self.bookmarks.binary_search_by_key(&n, |b| b.n) {
+            Ok(i) => {
+                // a jump lands on a whole frame, so equality would be too strict
+                if self
+                    .bookmark_place(self.bookmarks[i].ms, end_ms)
+                    .is_some_and(|old| (old - ms).abs() < 1.0)
+                {
+                    return Ok(false);
+                }
+                self.bookmarks[i].ms = ms;
+            }
+            Err(i) => {
+                let extra = Map::new();
+                self.bookmarks.insert(i, Bookmark { n, ms, extra });
+            }
+        }
+        Ok(true)
+    }
+
+    /// False = there was no bookmark `n`.
+    pub fn delete_bookmark(&mut self, n: u8) -> bool {
+        let len = self.bookmarks.len();
+        self.bookmarks.retain(|b| b.n != n);
+        self.bookmarks.len() != len
     }
 }
 
@@ -1294,5 +1381,109 @@ mod tests {
             Some("stem:a")
         );
         assert_eq!(choose_source(None, &["original"]), None);
+    }
+
+    fn marks(s: &PlayerState) -> Vec<(u8, f64)> {
+        s.bookmarks.iter().map(|b| (b.n, b.ms)).collect()
+    }
+
+    #[test]
+    fn bookmarks_round_trip() {
+        let d = dir_with(
+            &json!({"schema_version": 7, "bookmarks":
+                [{"n": 3, "ms": 61500.0, "label": "riff"}, {"n": 0, "ms": 92000.0}]})
+            .to_string(),
+        );
+        let (mut st, note, writable) = load(d.path());
+        assert!(note.is_none() && writable && st.extra.is_empty());
+        assert_eq!(marks(&st), [(0, 92000.0), (3, 61500.0)]);
+        let read = || -> Value {
+            serde_json::from_slice(&std::fs::read(d.path().join(PLAYER_FILE)).unwrap()).unwrap()
+        };
+        save(d.path(), &st).unwrap();
+        assert_eq!(
+            read()["bookmarks"],
+            json!([{"n": 0, "ms": 92000.0}, {"n": 3, "ms": 61500.0, "label": "riff"}])
+        );
+        // moving keeps the unknown key
+        assert!(st.set_bookmark(3, 1000.0, 100000.0).unwrap());
+        assert_eq!(st.bookmarks[1].extra["label"], "riff");
+        assert!(st.delete_bookmark(0) && st.delete_bookmark(3));
+        assert!(!st.delete_bookmark(3));
+        save(d.path(), &st).unwrap();
+        assert!(read().get("bookmarks").is_none());
+    }
+
+    #[test]
+    fn bad_bookmarks_are_dropped_without_a_note() {
+        let load_with = |b: Value| {
+            let d = dir_with(&json!({"schema_version": 7, "bookmarks": b}).to_string());
+            let (st, note, writable) = load(d.path());
+            assert!(note.is_none() && writable && st.extra.is_empty());
+            marks(&st)
+        };
+        let got = load_with(json!([
+            {"n": 10, "ms": 1.0}, {"n": -1, "ms": 1.0}, {"n": 3.5, "ms": 1.0}, {"n": "3", "ms": 1.0},
+            {"ms": 1.0}, {"n": 1, "ms": -1}, {"n": 1, "ms": 1e12}, {"n": 1, "ms": "x"}, {"n": 1},
+            7, null, {"n": 2, "ms": 5.0}, {"n": 2, "ms": 6.0}
+        ]));
+        assert_eq!(got, [(2, 5.0)]);
+        assert!(load_with(json!({"n": 1, "ms": 1.0})).is_empty());
+    }
+
+    #[test]
+    fn set_bookmark_goes_to_the_beat() {
+        let place = |s: &mut PlayerState, ms: f64| {
+            s.set_bookmark(1, ms, 20000.0).unwrap();
+            s.bookmarks[0].ms
+        };
+        // two sections: 120 BPM from 0, 93 BPM from 8500
+        let mut s = detected_state();
+        assert_eq!(place(&mut s, 2100.0), 2000.0);
+        assert_eq!(place(&mut s, 2250.0), 2000.0); // a tie takes the earlier beat
+        let beat = 60000.0 / 93.0;
+        assert!((place(&mut s, 8500.0 + 2.1 * beat) - (8500.0 + 2.0 * beat)).abs() < 0.01);
+        assert!(20000.0 - place(&mut s, 20000.0) <= beat);
+        let last = s.bookmarks[0].ms;
+        assert!(!s.set_bookmark(1, 99999.0, 20000.0).unwrap());
+        assert!(!s.set_bookmark(1, last + 0.4, 20000.0).unwrap());
+        assert_eq!(s.bookmarks[0].ms, last);
+
+        // the grid reaches back to 0 unless the first beat was set
+        let mut s = bpm_state();
+        assert_eq!(place(&mut s, 40.0), 0.0);
+        s.tempo.segments[0].found_ms = Some(500.0);
+        // the one stored at 0 is there already, and stays as it is
+        assert!(!s.set_bookmark(1, 40.0, 20000.0).unwrap());
+        assert!(s.set_bookmark(2, 40.0, 20000.0).unwrap());
+        assert_eq!(marks(&s), [(1, 0.0), (2, 500.0)]);
+
+        let mut s = PlayerState::default();
+        assert_eq!(place(&mut s, 1234.5), 1234.5);
+        assert!(!s.set_bookmark(1, 1235.0, 20000.0).unwrap());
+        assert_eq!(place(&mut s, 20000.0), 19999.0);
+        assert_eq!(place(&mut s, -5.0), 0.0);
+
+        assert!(s.set_bookmark(10, 1.0, 20000.0).is_err());
+        assert!(s.set_bookmark(2, f64::NAN, 20000.0).is_err());
+        assert_eq!(marks(&s), [(1, 0.0)]);
+    }
+
+    #[test]
+    fn bookmark_place_follows_the_tempo() {
+        let mut s = bpm_state();
+        s.set_bookmark(1, 2000.0, 20000.0).unwrap();
+        let place = |s: &PlayerState| s.bookmark_place(s.bookmarks[0].ms, 20000.0);
+        assert_eq!(place(&s), Some(2000.0));
+        let fast = s.tempo.clone();
+        let mut slow = fast.clone();
+        slow.segments[0].bpm = 60.0;
+        s.apply_tempo_change(slow);
+        assert_eq!(place(&s), Some(1500.0));
+        s.apply_tempo_change(fast);
+        assert_eq!(place(&s), Some(2000.0));
+        assert_eq!(s.bookmark_place(s.bookmarks[0].ms, 2000.0), None);
+        s.apply_tempo_change(TempoMap::default());
+        assert_eq!(place(&s), Some(2000.0));
     }
 }
