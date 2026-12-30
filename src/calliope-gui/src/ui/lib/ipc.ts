@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { TabEvents } from './tab-events';
 
 export type Theme = 'dark' | 'light';
 export interface Settings {
@@ -177,6 +178,55 @@ export const addTablature = (id: string): Promise<AddedTab | null> =>
   invoke<AddedTab | null>('add_tablature', { id });
 export const setPlayerHidden = (hidden: PlayerHidden): Promise<Settings> =>
   invoke<Settings>('set_player_hidden', { hidden });
+
+// Tab sync: mirrors src/tab_sync_ipc.rs, src/tab_sync_job.rs and `SyncView` in src/tab_sync_store.rs.
+/** Times are whole ms, bars are counted from 0 in played order (`TabEvents.bars`). */
+export interface SyncView {
+  /** Start of every played bar; null = not in the recording. */
+  bars: (number | null)[];
+  /** Where the last bar that has a time ends. */
+  end: number;
+  /** Bar to where it ends, for bars followed by a part that is not in the tab. */
+  holes: Record<string, number>;
+  /** Points set by hand: bar to its start. */
+  points: Record<string, number>;
+  /** Semitones the tab is written above the recording. */
+  key: number;
+  tempo: number;
+  margin: number;
+  q: number;
+  /** Few instruments to compare. */
+  weak: boolean;
+  /** Bars that are red as a whole. */
+  doubtful: Record<string, 'hole' | 'missing' | 'time'>;
+  /** Chords that are not heard: lane, tick. */
+  unheard: [number, number][];
+}
+export interface SyncState {
+  view: SyncView | null;
+  /** Why a stored sync is not shown. */
+  note: string | null;
+  /** The job that is running, for whatever track. */
+  running: { id: string; name: string; progress: number } | null;
+}
+export type SyncEvent =
+  | { phase: 'progress'; fraction: number }
+  | { phase: 'done'; view: SyncView }
+  | { phase: 'failed'; message: string }
+  | { phase: 'cancelled' };
+function syncChannel(onEvent: (e: SyncEvent) => void): Channel<SyncEvent> {
+  const ch = new Channel<SyncEvent>();
+  ch.onmessage = onEvent;
+  return ch;
+}
+export const getTabSync = (id: string, name: string): Promise<SyncState> => invoke<SyncState>('get_tab_sync', { id, name });
+export const startTabSync = (id: string, name: string, events: TabEvents, keep: boolean, onEvent: (e: SyncEvent) => void): Promise<void> =>
+  invoke<void>('start_tab_sync', { id, name, events, keep, progress: syncChannel(onEvent) });
+export const cancelTabSync = (): Promise<void> => invoke<void>('cancel_tab_sync');
+/** `ms` null removes the point. */
+export const setTabPoint = (
+  id: string, name: string, events: TabEvents, bar: number, ms: number | null, onEvent: (e: SyncEvent) => void,
+): Promise<void> => invoke<void>('set_tab_point', { id, name, events, bar, ms, progress: syncChannel(onEvent) });
 
 // Stem extraction import: mirrors src/import_job.rs and src/ipc.rs.
 export type EdgeAiState = 'not-configured' | 'connected' | 'unreachable' | 'incompatible';

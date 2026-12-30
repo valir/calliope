@@ -1,4 +1,4 @@
-<!-- Top row of the tablature box: file, Add, lane, zoom and the buttons that hide the Player's panels. -->
+<!-- Top row of the tablature box: file, Add, lane, zoom, sync and the buttons that hide the Player's panels. -->
 <script lang="ts">
   import { Button } from '$lib/components/ui/button/index.js';
   import * as Select from '$lib/components/ui/select/index.js';
@@ -8,6 +8,7 @@
   import { addTab, chooseLane, chooseTab, shownLane, shownName, tab, zoomTab } from '$lib/tab-state.svelte';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import HideButtons from './HideButtons.svelte';
+  import SyncButton from './SyncButton.svelte';
 
   const editing = $derived(lib.mode === 'edit' && lib.selectedId === tab.trackId);
   const addTitle = $derived(editing ? 'Finish editing the track in the Library first' : null);
@@ -17,7 +18,7 @@
   const lane = $derived(shownLane());
   const laneName = $derived(lanes.find((l) => l.index === lane)?.name ?? '');
 
-  const trigger = 'h-[2.75rem]! w-auto max-w-64 min-w-28 flex-1 gap-1';
+  const trigger = 'h-[2.75rem]! w-auto max-w-64 min-w-28 flex-1 gap-1 @max-[50rem]:min-w-24';
   const square = 'h-[2.75rem] w-11 px-0 text-lg';
 </script>
 
@@ -72,6 +73,7 @@
       <Button variant="outline" class={square} aria-label="Zoom in" title="Zoom in" data-testid="zoom-in"
         disabled={!tab.ready || tab.zoom >= MAX_ZOOM} onclick={() => zoomTab(1)}>+</Button>
     </div>
+    <SyncButton />
   {/if}
   <div class="ml-auto flex shrink-0 items-center gap-1.5">
     <HideButtons />

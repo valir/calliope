@@ -12,7 +12,8 @@ import { resetLoopExport } from '$lib/loop-export.svelte';
 import { lib, resetLibrary, selectTrack } from '$lib/library-state.svelte';
 import { chooseLane, failTab, pageTab, resetTab, tab, tabRows, zoomTab } from '$lib/tab-state.svelte';
 import { PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
-import type { TabView, TrackRecord } from '$lib/ipc';
+import type { SyncEvent, SyncState, SyncView, TabView, TrackRecord } from '$lib/ipc';
+import { resetTabSync, stopFollowing, syncRed, tabSync } from '$lib/tab-sync.svelte';
 
 const fixture = (name: string): ArrayBuffer =>
   new Uint8Array(readFileSync(resolve(import.meta.dirname, '../../../../tests/fixtures/tablature', name))).buffer;
@@ -59,6 +60,11 @@ let records: TrackRecord[];
 let add: () => unknown;
 let read: (id: string, name: string) => unknown;
 let note: string | null;
+/** What `get_tab_sync` answers, by `<track>/<file>`. */
+let syncs: Record<string, Partial<SyncState>>;
+/** The channel of the last sync or point, and what the call does. */
+let job: (e: SyncEvent) => void;
+let start: () => unknown;
 
 const of = (cmd: string) => calls.filter((c) => c[0] === cmd).map((c) => c[1]);
 const logs = () => of('frontend_log').map((c) => String(c.message));
@@ -132,6 +138,11 @@ beforeEach(() => {
     }
     if (cmd === 'read_tablature') return read(id, a.name as string);
     if (cmd === 'add_tablature') return add();
+    if (cmd === 'get_tab_sync') return { view: null, note: null, running: null, ...syncs[`${id}/${a.name}`] };
+    if (cmd === 'start_tab_sync' || cmd === 'set_tab_point') {
+      job = (e) => (a.progress as { onmessage: (e: SyncEvent) => void }).onmessage(e);
+      return start();
+    }
     return null;
   });
   resetPlayer();
@@ -139,6 +150,9 @@ beforeEach(() => {
   resetExport();
   resetLoopExport();
   resetTab();
+  resetTabSync();
+  syncs = {};
+  start = () => null;
 });
 afterEach(() => {
   cleanup();
@@ -588,5 +602,253 @@ describe('late answers', () => {
     await sleep(50);
     expect(tab.file).toBeNull();
     expect(tab.error).toContain('drums.gp has no tablature');
+  });
+});
+
+describe('sync', () => {
+  const button = () => screen.getByTestId('tab-sync') as HTMLButtonElement;
+  const state = () => button().getAttribute('data-state-sync');
+  const message = () => testid('sync-message')?.textContent;
+  const send = async (e: SyncEvent) => {
+    job(e);
+    await sleep(0);
+  };
+  // By its label or text: the popover is never placed in jsdom, and an invisible button has no name by role.
+  const click = async (name: string) => {
+    const found = () =>
+      [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name);
+    await waitFor(() => expect(found()).toBeTruthy());
+    await fireEvent.click(found()!);
+    await sleep(0);
+  };
+  const viewOf = (more: Partial<SyncView> = {}): SyncView => ({
+    bars: tab.file!.events!.bars.map((_, i) => 1000 + 2000 * i), end: 1000 + 2000 * tab.file!.events!.bars.length,
+    holes: {}, points: {}, key: 0, tempo: 1, margin: 0.2, q: 0.3, weak: false, doubtful: {}, unheard: [], ...more,
+  });
+
+  /** A track with `sync.gp`, ready to be synced. */
+  async function ready(t = track(1, ['sync.gp'])) {
+    await show([t]);
+    await opened('sync.gp');
+    await waitFor(() => expect(button().disabled).toBe(false));
+    return t;
+  }
+  /** As `ready`, then synced with what `more` says. */
+  async function synced(more: Partial<SyncView> = {}) {
+    const t = await ready();
+    await press('tab-sync');
+    await send({ phase: 'done', view: viewOf(more) });
+    return t;
+  }
+
+  it('starts, shows the progress, and tells the result in the header', async () => {
+    const t = await ready();
+    expect(state()).toBe('sync');
+    expect(button().textContent?.trim()).toBe('Sync tab');
+    expect(button().className).toContain('border-amber-500');
+    await press('tab-sync');
+    expect(of('start_tab_sync')).toHaveLength(1);
+    expect(of('start_tab_sync')[0]).toMatchObject({ id: t.id, name: 'sync.gp', keep: true, events: tab.file!.events });
+    expect(state()).toBe('cancel');
+    expect(button().title).toBe('Cancel');
+    await send({ phase: 'progress', fraction: 0.45 });
+    expect(button().getAttribute('aria-label')).toBe('Cancel 45 %');
+    await send({ phase: 'progress', fraction: 0.97 });
+    expect(button().getAttribute('aria-label')).toBe('Cancel 97 %');
+
+    const lane = tab.file!.defaultLane;
+    const tick = tab.file!.events!.notes.find((n) => n[3] === lane)![0];
+    await send({ phase: 'done', view: viewOf({ key: -2, weak: true, doubtful: { '5': 'time', '6': 'hole' }, unheard: [[lane, tick]] }) });
+    expect(state()).toBe('synced');
+    expect(button().textContent?.trim()).toBe('Sync');
+    expect(message()).toBe(
+      'Synced: 32 bars. In this lane 3 have red notes. The tab is written 2 semitones lower than the recording. Few instruments to compare: check it by ear.',
+    );
+    expect(testid('sync-message')!.closest('[data-testid="player-header"]')).not.toBeNull();
+    expect(logs()).toContain('tab sync view bars=32 red=3 points=0');
+    // Once per result and lane.
+    expect(syncRed()).toBe(syncRed());
+    const before = syncRed();
+    chooseLane(tab.file!.lanes[1].index);
+    await sleep(0);
+    expect(syncRed()).not.toBe(before);
+    // The unheard chord belongs to the other lane.
+    expect(message()).toContain('In this lane 2 have red notes.');
+  });
+
+  it('cancels, and waits for the job to say so', async () => {
+    await ready();
+    await press('tab-sync');
+    await press('tab-sync');
+    expect(of('cancel_tab_sync')).toHaveLength(1);
+    expect(state()).toBe('cancel');
+    await send({ phase: 'cancelled' });
+    expect(state()).toBe('sync');
+    expect(testid('sync-message')).toBeNull();
+  });
+
+  it('shows a failure and a refusal in the header', async () => {
+    await ready();
+    await press('tab-sync');
+    await send({ phase: 'failed', message: 'This tab does not fit the recording. Nothing was saved.' });
+    expect(message()).toBe('This tab does not fit the recording. Nothing was saved.');
+    expect(screen.getByTestId('sync-message').getAttribute('role')).toBe('alert');
+    expect(state()).toBe('sync');
+    start = () => {
+      throw 'This track has no audio.';
+    };
+    await press('tab-sync');
+    await waitFor(() => expect(message()).toBe('This track has no audio.'));
+    expect(state()).toBe('sync');
+  });
+
+  it('goes on while another track is shown, and lands on its own', async () => {
+    const one = track(1, ['sync.gp']);
+    const two = track(2, ['solo.gp']);
+    await show([one, two]);
+    await opened('sync.gp');
+    await waitFor(() => expect(button().disabled).toBe(false));
+    await press('tab-sync');
+    selectTrack(two.id);
+    await opened('solo.gp');
+    await waitFor(() => expect(button().title).toBe('Another sync is running.'));
+    expect(state()).toBe('sync');
+    expect(button().disabled).toBe(true);
+    await send({ phase: 'progress', fraction: 0.6 });
+    selectTrack(one.id);
+    await opened('sync.gp');
+    expect(button().getAttribute('aria-label')).toBe('Cancel 60 %');
+
+    selectTrack(two.id);
+    await opened('solo.gp');
+    const view: SyncView = { ...viewOf(), bars: Array.from({ length: 32 }, (_, i) => i * 1000) };
+    syncs[`${one.id}/sync.gp`] = { view };
+    await send({ phase: 'done', view });
+    await waitFor(() => expect(button().disabled).toBe(false));
+    expect(state()).toBe('sync');
+    expect(testid('sync-message')).toBeNull();
+    selectTrack(one.id);
+    await opened('sync.gp');
+    await waitFor(() => expect(state()).toBe('synced'));
+    expect(message()).toBe('Synced: 32 bars. In this lane no bar has red notes.');
+    // Once: it is gone after the tab was left.
+    selectTrack(two.id);
+    await opened('solo.gp');
+    selectTrack(one.id);
+    await opened('sync.gp');
+    await waitFor(() => expect(state()).toBe('synced'));
+    expect(testid('sync-message')).toBeNull();
+  });
+
+  it('lists the points, removes one, and asks before syncing again', async () => {
+    await ready();
+    const repeated = tab.file!.events!.bars.findIndex((b, i, all) => all.findIndex((o) => o[2] === b[2]) < i);
+    await press('tab-sync');
+    await send({ phase: 'done', view: viewOf({ points: { '0': 42310, [repeated]: 171020 }, key: 1 }) });
+    await press('tab-sync');
+    const panel = await screen.findByTestId('sync-panel');
+    expect(testid('sync-message')).toBeNull();
+    const drawn = tab.file!.events!.bars[repeated][2] + 1;
+    expect(panel.textContent).toContain('Synced: 32 bars. In this lane no bar has red notes.');
+    expect(panel.textContent).toContain('The tab is written 1 semitone higher than the recording.');
+    expect(panel.textContent).toContain('bar 1 \u00a00:42.310');
+    expect(panel.textContent).toContain(`bar ${drawn} (2nd time) \u00a02:51.020`);
+    expect(panel.textContent).toContain('D: the bar at the cursor starts here. Shift + click: that bar. U: undo.');
+
+    await click(`Remove the point at bar ${drawn} (2nd time)`);
+    expect(of('set_tab_point').at(-1)).toMatchObject({ bar: repeated, ms: null, name: 'sync.gp' });
+    await send({ phase: 'done', view: viewOf({ points: { '0': 42310 } }) });
+    expect(testid('sync-message')).toBeNull();
+    expect(tabSync.history).toEqual([{ bar: repeated, ms: 171020 }]);
+
+    const again = async () => {
+      if (!testid('sync-panel')) await press('tab-sync');
+      await click('Sync again');
+      await screen.findByRole('alertdialog');
+    };
+    await again();
+    expect(screen.getByRole('alertdialog').textContent).toContain('1 point was set by hand.');
+    await click('Cancel');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(of('start_tab_sync')).toHaveLength(1);
+    for (const [answer, keep] of [['Keep the point', true], ['Remove it', false]] as const) {
+      await again();
+      await click(answer);
+      expect(of('start_tab_sync').at(-1)!.keep).toBe(keep);
+      await send({ phase: 'done', view: viewOf({ points: { '0': 42310 } }) });
+    }
+  });
+
+  it('syncs again at once without points', async () => {
+    await synced();
+    await press('tab-sync');
+    await click('Sync again');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(of('start_tab_sync')).toHaveLength(2);
+  });
+
+  it('offers Follow when the tab does not follow', async () => {
+    await synced();
+    stopFollowing('wheel');
+    await sleep(0);
+    expect(state()).toBe('follow');
+    expect(button().textContent?.trim()).toBe('Follow');
+    await press('tab-sync');
+    expect(state()).toBe('synced');
+    expect(logs()).toContain('tab follow=off via=wheel');
+    expect(logs()).toContain('tab follow=on via=button');
+  });
+
+  it('shows the note of a stale sync and nothing of one with other bars', async () => {
+    const t = track(1, ['sync.gp']);
+    syncs[`${t.id}/sync.gp`] = { note: 'The recording has changed. Sync again.' };
+    await ready(t);
+    expect(testid('sync-note')?.textContent).toBe('The recording has changed. Sync again.');
+    expect(button().title).toBe('The recording has changed. Sync again.');
+    expect(state()).toBe('sync');
+    expect(syncRed()).toBeNull();
+    cleanup();
+    syncs[`${t.id}/sync.gp`] = { view: { ...viewOf(), bars: [0, 1] } };
+    render(PlayerPane);
+    await opened('sync.gp');
+    await waitFor(() => expect(button().disabled).toBe(false));
+    expect(state()).toBe('sync');
+    expect(testid('sync-note')).toBeNull();
+  });
+
+  it('shows a job that was running before the page was loaded, until it ends', async () => {
+    const t = track(1, ['sync.gp']);
+    const key = `${t.id}/sync.gp`;
+    syncs[key] = { running: { id: t.id, name: 'sync.gp', progress: 0.3 } };
+    await show([t]);
+    await opened('sync.gp');
+    await waitFor(() => expect(button().getAttribute('aria-label')).toBe('Cancel 30 %'));
+    syncs[key] = { running: { id: t.id, name: 'sync.gp', progress: 0.8 } };
+    await waitFor(() => expect(button().getAttribute('aria-label')).toBe('Cancel 80 %'), { timeout: 2000 });
+    syncs[key] = { view: viewOf() };
+    await waitFor(() => expect(state()).toBe('synced'), { timeout: 2000 });
+  });
+
+  it('is disabled while the Library edits the track, without audio, without events and without a tab to show', async () => {
+    const t = await ready();
+    const off = async (title: string) => {
+      await waitFor(() => expect(button().title).toBe(title));
+      expect(button().parentElement!.title).toBe(title);
+      expect(button().disabled).toBe(true);
+    };
+    lib.mode = 'edit';
+    await off('Finish editing the track in the Library first');
+    lib.mode = 'view';
+    const file = tab.file!;
+    tab.file = { ...file, events: null, eventsError: 'The tab is longer than 30 minutes.' };
+    await off('The tab is longer than 30 minutes.');
+    tab.file = file;
+    // The new file is laid out first, which clears an older error.
+    await sleep(0);
+    failTab('sync.gp', new Error('no layout'));
+    await off('The tab cannot be shown.');
+    tab.error = '';
+    lib.library!.tracks = [{ ...t, audio: null, original: null, stems: [] }];
+    await off('This track has no audio.');
   });
 });

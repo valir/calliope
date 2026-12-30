@@ -3,6 +3,7 @@ import { ui } from './app-state.svelte';
 import { loopExportLine } from './loop-export.svelte';
 import { pl } from './player-state.svelte';
 import { tab } from './tab-state.svelte';
+import { syncMessage, syncNote } from './tab-sync.svelte';
 
 export interface PlayerMessage {
   text: string;
@@ -32,6 +33,9 @@ export function playerMessages(): PlayerMessage[] {
   add(tab.note, false, 'tab-note');
   add(tab.addError, true, 'tab-add-error');
   if (tab.space >= 0 && tab.space < 28) add(tab.error, true, 'tab-error');
+  add(syncNote(), false, 'sync-note');
+  const sync = syncMessage();
+  if (sync) add(sync.text, sync.error, 'sync-message');
 
   // Sections and Loops.
   if (ui.playerHidden !== 'none') {

@@ -12,3 +12,4 @@ task 10 | which bar is played | local (qwen4) | done, right first time, 80 s, eq
 task 11 | geometry and red in tab-sheet | implementer (sonnet) | done
 task 6b | points keep the marks of missing bars | implementer (sonnet) | done; jumps allowed beside a point, plan 2.8 changed; on the trial's 8 songs with 8 bars written twice the marks stay and no other bar moves (before: 8 to 20 bars off), unchanged tabs not harmed. Known: bars 158-168 of Only The Good Die Young have two nearly equal matches 0.7 s apart
 task 8 | the job and the commands | implementer (sonnet), bar numbers in point messages by the orchestrator | done; a short tab a semitone off can be refused (margin 0.105, limit 0.115)
+task 12 | sync state, button, panel | implementer (sonnet) | done; layout not seen on a real screen yet (task 14)
