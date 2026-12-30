@@ -12,9 +12,6 @@ use std::path::Path;
 
 pub(crate) const TABLATURE_FILE: &str = "tablature.json";
 pub(crate) const SCHEMA: u32 = 1;
-pub(crate) const MIN_ZOOM: u32 = 50;
-pub(crate) const MAX_ZOOM: u32 = 200;
-pub(crate) const DEFAULT_ZOOM: u32 = 100;
 /// A larger file is neither read nor overwritten.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const SYNC_KEY: &str = "sync";
@@ -29,7 +26,6 @@ pub(crate) const NOTE_NEWER: &str =
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TabState {
     pub active: Option<String>,
-    pub zoom: u32,
     /// File name to its entry, always a JSON object.
     tabs: Map<String, Value>,
     /// Unknown top-level keys.
@@ -42,7 +38,6 @@ impl Default for TabState {
     fn default() -> Self {
         TabState {
             active: None,
-            zoom: DEFAULT_ZOOM,
             tabs: Map::new(),
             extra: Map::new(),
             read_only: false,
@@ -116,12 +111,6 @@ impl TabState {
 fn from_object(o: &Map<String, Value>) -> TabState {
     let mut st = TabState {
         active: o.get("active").and_then(Value::as_str).map(str::to_string),
-        zoom: o
-            .get("zoom")
-            .and_then(Value::as_u64)
-            .and_then(|z| u32::try_from(z).ok())
-            .filter(|z| (MIN_ZOOM..=MAX_ZOOM).contains(z))
-            .unwrap_or(DEFAULT_ZOOM),
         ..TabState::default()
     };
     if let Some(tabs) = o.get("tabs").and_then(Value::as_object) {
@@ -139,7 +128,7 @@ fn from_object(o: &Map<String, Value>) -> TabState {
         }
     }
     st.extra = o.clone();
-    for k in ["schema_version", "active", "zoom", "tabs"] {
+    for k in ["schema_version", "active", "tabs"] {
         st.extra.remove(k);
     }
     st
@@ -191,7 +180,6 @@ pub(crate) fn save(dir: &Path, state: &TabState) -> Result<(), String> {
     if let Some(a) = &state.active {
         o.insert("active".into(), a.clone().into());
     }
-    o.insert("zoom".into(), state.zoom.into());
     let mut tabs = state.tabs.clone();
     for (name, entry) in &mut tabs {
         let stale = matches!(
@@ -232,7 +220,6 @@ mod tests {
     fn no_file_gives_defaults() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(load(d.path()), (TabState::default(), None));
-        assert_eq!(TabState::default().zoom, 100);
     }
 
     #[test]
@@ -240,7 +227,6 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut st = TabState {
             active: Some("a.gp5".into()),
-            zoom: 90,
             ..TabState::default()
         };
         st.set_lane("a.gp5", 2);
@@ -248,7 +234,7 @@ mod tests {
         assert_eq!(load(d.path()), (st, None));
         assert_eq!(
             written(d.path()),
-            json!({"schema_version": 1, "active": "a.gp5", "zoom": 90, "tabs": {"a.gp5": {"lane": 2}}})
+            json!({"schema_version": 1, "active": "a.gp5", "tabs": {"a.gp5": {"lane": 2}}})
         );
     }
 
@@ -265,11 +251,11 @@ mod tests {
     #[test]
     fn wrong_types_are_dropped() {
         let d = dir_with(
-            r#"{"schema_version":1,"active":5,"zoom":"90","tabs":{"a.gp5":{"lane":-1},"b.gp5":7,"c.gp5":{"lane":"2"},"d.gp5":{"lane":4294967296},"e.gp5":{"lane":3}}}"#,
+            r#"{"schema_version":1,"active":5,"tabs":{"a.gp5":{"lane":-1},"b.gp5":7,"c.gp5":{"lane":"2"},"d.gp5":{"lane":4294967296},"e.gp5":{"lane":3}}}"#,
         );
         let (st, note) = load(d.path());
         assert_eq!(note, None);
-        assert_eq!((st.active.as_deref(), st.zoom), (None, 100));
+        assert_eq!(st.active, None);
         for name in ["a.gp5", "b.gp5", "c.gp5", "d.gp5"] {
             assert_eq!(st.lane(name), None, "{name}");
         }
@@ -279,36 +265,27 @@ mod tests {
     }
 
     #[test]
-    fn zoom_limits() {
-        for (zoom, want) in [(49, 100), (50, 50), (200, 200), (201, 100)] {
-            let d = dir_with(&format!(r#"{{"schema_version":1,"zoom":{zoom}}}"#));
-            assert_eq!(load(d.path()).0.zoom, want, "{zoom}");
-        }
-    }
-
-    #[test]
     fn unknown_keys_are_kept_at_both_levels() {
         let d = dir_with(
             r#"{"schema_version":1,"later":[1],"tabs":{"a.gp5":{"lane":1,"points":{"x":2}}}}"#,
         );
         let mut st = load(d.path()).0;
         st.set_lane("a.gp5", 3);
-        st.zoom = 120;
         save(d.path(), &st).unwrap();
         assert_eq!(
             written(d.path()),
-            json!({"schema_version": 1, "later": [1], "zoom": 120,
+            json!({"schema_version": 1, "later": [1],
                    "tabs": {"a.gp5": {"lane": 3, "points": {"x": 2}}}})
         );
     }
 
     #[test]
     fn newer_schema_is_not_overwritten() {
-        let text = r#"{"schema_version":2,"zoom":60}"#;
+        let text = r#"{"schema_version":2,"active":"a.gp5"}"#;
         let d = dir_with(text);
         let (st, note) = load(d.path());
         assert!(st.read_only);
-        assert_eq!(st.zoom, 100);
+        assert_eq!(st.active, None);
         assert_eq!(note.as_deref(), Some(NOTE_NEWER));
         assert!(save(d.path(), &st).is_err());
         assert_eq!(

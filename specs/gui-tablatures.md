@@ -47,7 +47,8 @@ transcription trial: it wrote and read `.gp` files with three guitars and drew t
 5. **Zoom:** after the dropdowns, `-`, the percentage and `+`. Zooming out fits more bars and rows.
 6. **Moving by hand:** the wheel and Page Up / Page Down move through the tab. The Player's other
    keys keep working.
-7. **Remembered per track:** the active tab, the lane of each tab, and the zoom.
+7. **Remembered per track:** the active tab and the lane of each tab. The zoom is one for all tabs, remembered
+   too (owner, 2026-12-30).
 8. **Room for the tab** (owner, 2026-12-29). Two buttons on the top row, each remembered for all tracks:
    - **Hide panels** hides Sections and Loops; Playback and the waveform stay.
    - **Hide all** also hides Playback and the waveform. One thin line stays: playing or paused, position, speed, current loop and

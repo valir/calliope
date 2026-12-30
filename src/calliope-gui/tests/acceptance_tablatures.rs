@@ -95,13 +95,6 @@ impl Env {
     }
 }
 
-fn zoom(z: u32) -> TabChange {
-    TabChange {
-        zoom: Some(z),
-        ..TabChange::default()
-    }
-}
-
 fn active(name: &str) -> TabChange {
     TabChange {
         active: Some(name.into()),
@@ -178,15 +171,14 @@ fn view_round_trip_leaves_the_other_files_alone() {
     fs::write(e.dir().join("player.json"), b"{\"schema_version\": 7}").unwrap();
     let track = fs::read(e.dir().join("track.json")).unwrap();
     let v = e.view();
-    assert_eq!((v.active.as_deref(), v.zoom), (Some("a.gp5"), 100));
+    assert_eq!(v.active.as_deref(), Some("a.gp5"));
     assert!(v.lanes.is_empty() && v.note.is_none());
     assert!(!e.dir().join("tablature.json").exists());
 
     e.set(active("b.gp5")).unwrap();
-    e.set(zoom(90)).unwrap();
     let v = e.set(lane("b.gp5", 2)).unwrap();
     assert_eq!(v, e.view());
-    assert_eq!((v.active.as_deref(), v.zoom), (Some("b.gp5"), 90));
+    assert_eq!(v.active.as_deref(), Some("b.gp5"));
     assert_eq!(v.lanes.get("b.gp5"), Some(&2));
     assert_eq!(fs::read(e.dir().join("track.json")).unwrap(), track);
     assert_eq!(
@@ -198,17 +190,10 @@ fn view_round_trip_leaves_the_other_files_alone() {
 #[test]
 fn view_refuses_bad_changes() {
     let e = Env::new(&["a.gp5"], &[]);
-    for change in [
-        zoom(49),
-        zoom(201),
-        active("x.gp5"),
-        lane("../track.json", 0),
-    ] {
+    for change in [active("x.gp5"), lane("../track.json", 0)] {
         assert!(e.set(change).is_err());
     }
     assert!(!e.dir().join("tablature.json").exists());
-    assert_eq!(e.set(zoom(50)).unwrap().zoom, 50);
-    assert_eq!(e.set(zoom(200)).unwrap().zoom, 200);
 }
 
 #[test]
@@ -222,7 +207,7 @@ fn view_with_stale_names_uses_the_first_file_and_drops_them_on_write() {
     let v = e.view();
     assert_eq!(v.active.as_deref(), Some("a.gp5"));
     assert_eq!(v.lanes.keys().collect::<Vec<_>>(), ["a.gp5"]);
-    e.set(zoom(80)).unwrap();
+    e.set(lane("a.gp5", 2)).unwrap();
     let text = fs::read_to_string(e.dir().join("tablature.json")).unwrap();
     assert!(!text.contains("old.gp5"), "{text}");
 }
@@ -233,8 +218,8 @@ fn view_of_a_newer_file_is_not_written() {
     let text = r#"{"schema_version":2}"#;
     fs::write(e.dir().join("tablature.json"), text).unwrap();
     assert!(e.view().note.is_some());
-    let v = e.set(zoom(70)).unwrap();
-    assert_eq!(v.zoom, 70);
+    let v = e.set(lane("a.gp5", 2)).unwrap();
+    assert_eq!(v.lanes.get("a.gp5"), Some(&2));
     assert!(v.note.is_some());
     assert_eq!(
         fs::read_to_string(e.dir().join("tablature.json")).unwrap(),
@@ -336,14 +321,14 @@ fn a_read_only_track_folder_is_read_and_its_choices_are_refused() {
     let got = (
         do_read_tablature(&e.st, ID, "a.gp5"),
         do_get_tablature_view(&e.st, ID),
-        e.set(zoom(80)),
+        e.set(lane("a.gp5", 2)),
     );
     fs::set_permissions(e.dir(), fs::Permissions::from_mode(0o755)).unwrap();
     if as_root {
         return;
     }
     assert_eq!(got.0.unwrap(), b"content of a.gp5");
-    assert_eq!(got.1.unwrap().zoom, 100);
+    assert_eq!(got.1.unwrap().active.as_deref(), Some("a.gp5"));
     let err = got.2.unwrap_err();
     assert!(err.contains("cannot write tablature.json"), "{err}");
     assert!(!e.dir().join("tablature.json").exists());

@@ -138,6 +138,7 @@ pub fn run() {
             tab_sync_ipc::cancel_tab_sync,
             tab_sync_ipc::set_tab_point,
             ipc::set_player_hidden,
+            ipc::set_tab_zoom,
             ipc::set_edge_ai_url,
             ipc::set_keep_original,
             ipc::check_edge_ai,

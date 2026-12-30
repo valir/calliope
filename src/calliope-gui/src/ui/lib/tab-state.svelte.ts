@@ -3,7 +3,7 @@
 // the layout is made by TabRows.svelte, only while it is mounted.
 import { hidePlayerParts, ui } from './app-state.svelte';
 import {
-  addTablature, frontendLog, getTablatureView, readTablature, setTablatureView, type TabChange, type TrackRecord,
+  addTablature, frontendLog, getTablatureView, readTablature, setTablatureView, setTabZoom, type TabChange, type TrackRecord,
 } from './ipc';
 import { mergeTracks } from './library-state.svelte';
 import { moveTop, pageDown, pageUp, rowsThatFit, stepZoom } from './tab-paging';
@@ -30,7 +30,6 @@ class TabState {
   ready = $state(false);
   /** The file chosen; `shownName` says which one is shown. */
   active = $state<string | null>(null);
-  zoom = $state(100);
   lanes = $state<Record<string, number>>({});
   /** About `tablature.json`. */
   note = $state('');
@@ -76,7 +75,6 @@ export function shownLane(): number | null {
 interface Pending {
   id: string;
   active?: string;
-  zoom?: number;
   lanes: Record<string, number>;
 }
 
@@ -84,15 +82,26 @@ let pending: Pending | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let writes: Promise<void> = Promise.resolve();
 
+let zoomTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Saves the zoom when a change of it waits; when saving fails it holds for this run. */
+function flushZoom(): void {
+  if (zoomTimer === undefined) return;
+  clearTimeout(zoomTimer);
+  zoomTimer = undefined;
+  setTabZoom(ui.tabZoom).catch((err) => log(`error set_tab_zoom: ${clean(err)}`));
+}
+
 /** Writes what is waiting, after the writes already under way. */
 export function flushTab(): Promise<void> {
+  flushZoom();
   clearTimeout(timer);
   const p = pending;
   if (!p) return writes;
   pending = null;
   // One change holds one lane.
   const [first, ...rest] = Object.entries(p.lanes).map(([name, lane]) => ({ name, lane }));
-  const changes: TabChange[] = [{ active: p.active, zoom: p.zoom, lane: first }, ...rest.map((lane) => ({ lane }))];
+  const changes: TabChange[] = [{ active: p.active, lane: first }, ...rest.map((lane) => ({ lane }))];
   writes = writes.then(async () => {
     for (const change of changes) {
       try {
@@ -113,7 +122,6 @@ function remember(id: string, change: TabChange): void {
   if (pending && pending.id !== id) void flushTab();
   const p: Pending = (pending ??= { id, lanes: {} });
   if (change.active !== undefined) p.active = change.active;
-  if (change.zoom !== undefined) p.zoom = change.zoom;
   if (change.lane) p.lanes[change.lane.name] = change.lane.lane;
   clearTimeout(timer);
   timer = setTimeout(() => void flushTab(), WRITE_DELAY_MS);
@@ -132,6 +140,8 @@ function clearTab(): void {
 
 export function resetTab(): void {
   clearTimeout(timer);
+  clearTimeout(zoomTimer);
+  zoomTimer = undefined;
   pending = null;
   writes = Promise.resolve();
   trackLoad++;
@@ -141,7 +151,6 @@ export function resetTab(): void {
   tab.files = [];
   tab.ready = false;
   tab.active = null;
-  tab.zoom = 100;
   tab.lanes = {};
   tab.note = '';
   tab.addError = '';
@@ -159,7 +168,7 @@ export function syncTab(track: TrackRecord | null): void {
     void flushTab();
     clearTab();
     const n = ++trackLoad;
-    Object.assign(tab, { trackId: id, files, ready: false, active: null, zoom: 100, lanes: {}, note: '', addError: '', added: null });
+    Object.assign(tab, { trackId: id, files, ready: false, active: null, lanes: {}, note: '', addError: '', added: null });
     if (!id) return;
     if (files.length === 0) log('tab none');
     void loadView(id, n);
@@ -178,7 +187,6 @@ async function loadView(id: string, n: number): Promise<void> {
     if (n !== trackLoad) return;
     if (view) {
       tab.active = view.active;
-      tab.zoom = view.zoom;
       tab.lanes = { ...view.lanes };
       tab.note = view.note ?? '';
     }
@@ -272,11 +280,13 @@ export function chooseLane(lane: number): void {
 }
 
 export function zoomTab(dir: -1 | 1): void {
-  const zoom = stepZoom(tab.zoom, dir);
-  if (!tab.trackId || zoom === tab.zoom) return;
+  const zoom = stepZoom(ui.tabZoom, dir);
+  if (!tab.trackId || zoom === ui.tabZoom) return;
   tab.addError = '';
-  tab.zoom = zoom;
-  remember(tab.trackId, { zoom });
+  ui.tabZoom = zoom;
+  // A held key writes once.
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(flushZoom, WRITE_DELAY_MS);
 }
 
 /** Browse and Add: the chosen file is copied into the track and shown. */

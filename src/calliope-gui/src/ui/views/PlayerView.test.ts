@@ -314,6 +314,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     resetTab();
     resetTabSync();
     ui.playerHidden = 'none';
+    ui.tabZoom = 100;
     mockIPC((cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
       calls.push([cmd, a]);
@@ -325,7 +326,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
       };
       if (cmd === 'open_player' || cmd === 'player_loop' || cmd === 'player_tempo') return snap;
       if (cmd.startsWith('player_')) return { ...idle };
-      if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'band.gp', zoom: 100, lanes: {}, note: null };
+      if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'band.gp', lanes: {}, note: null };
       if (cmd === 'read_tablature') return bytes();
       if (cmd === 'get_tab_sync' && synced) {
         const starts = tab.file!.events!.bars.map((_, i) => 2000 * i);
@@ -414,10 +415,10 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     await sent('m', 'player_tempo', expect.objectContaining({ kind: 'section-flags', metronome: false }));
 
     expect(await press('+')).toBe(false);
-    const zoomed = tab.zoom;
+    const zoomed = ui.tabZoom;
     expect(zoomed).toBeGreaterThan(100);
     await press('-');
-    expect(tab.zoom).toBe(100);
+    expect(ui.tabZoom).toBe(100);
     expect(await press('PageDown')).toBe(false);
     expect(tabRows().top).toBeGreaterThan(0);
     await press('PageUp');
@@ -483,7 +484,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     expect(ui.playerHidden).toBe('none');
     expect(names()).toEqual([]);
     await press('+', document.body, { repeat: true });
-    expect(tab.zoom).toBeGreaterThan(100);
+    expect(ui.tabZoom).toBeGreaterThan(100);
     await press('-', document.body, { repeat: true });
     await press('PageDown', document.body, { repeat: true });
     expect(tabRows().top).toBeGreaterThan(0);
@@ -498,7 +499,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     }
     expect(names()).toEqual([]);
     expect(ui.playerHidden).toBe('none');
-    expect(tab.zoom).toBe(100);
+    expect(ui.tabZoom).toBe(100);
     await press('[', document.body, { modifierAltGraph: true });
     await press('[', document.body, { modifierAltGraph: true, ctrlKey: true, altKey: true });
     expect(names()).toEqual(['player_tempo', 'player_tempo']);
@@ -565,7 +566,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     };
     const untouched = () => {
       expect(names()).toEqual([]);
-      expect([tab.zoom, tabRows().top, ui.playerHidden]).toEqual([100, 0, 'none']);
+      expect([ui.tabZoom, tabRows().top, ui.playerHidden]).toEqual([100, 0, 'none']);
       expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).toBeNull();
     };
     const panels = await typeInAll();
@@ -593,7 +594,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
       }
       expect(names()).toEqual([]);
       expect(ui.playerHidden).toBe('none');
-      expect(tab.zoom).toBe(100);
+      expect(ui.tabZoom).toBe(100);
       await press(close, dialog);
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     }

@@ -1438,6 +1438,13 @@ pub fn set_theme(store: tauri::State<'_, SettingsStore>, theme: Theme) -> Result
 }
 
 #[tauri::command]
+pub fn set_tab_zoom(store: tauri::State<'_, SettingsStore>, zoom: u32) -> Result<Settings, String> {
+    store
+        .set_tab_zoom(zoom)
+        .map_err(|e| format!("could not save settings: {e}"))
+}
+
+#[tauri::command]
 pub fn set_player_hidden(
     store: tauri::State<'_, SettingsStore>,
     hidden: PlayerHidden,

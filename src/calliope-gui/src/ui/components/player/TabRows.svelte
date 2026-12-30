@@ -6,7 +6,7 @@
   import { pl } from '$lib/player-state.svelte';
   import { layoutTab } from '$lib/tab-sheet';
   import {
-    clickBar, drawnBars, follow, going, heardMs, lookAround, running, setPointAtBar, syncRed, syncView, tabSync,
+    clickBar, drawnBars, follow, going, heardMs, hintSync, lookAround, running, setPointAtBar, syncRed, syncView, tabSync,
   } from '$lib/tab-sync.svelte';
   import { TabMarks } from '$lib/tab-marks';
   import { passOf, placeAt } from '$lib/tab-follow';
@@ -68,7 +68,7 @@
   $effect(() => {
     const file = tab.file;
     const lane = shownLane();
-    const zoom = tab.zoom;
+    const zoom = ui.tabZoom;
     const dark = ui.theme === 'dark';
     const w = width;
     untrack(() => {
@@ -141,7 +141,8 @@
   }
 
   function onRowClick(row: HTMLElement, index: number, e: MouseEvent): void {
-    if (!syncView() || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!syncView()) return hintSync();
     const bar = barUnder(row, index, e);
     if (bar === null) return;
     void (e.shiftKey ? setPointAtBar(bar) : clickBar(bar));

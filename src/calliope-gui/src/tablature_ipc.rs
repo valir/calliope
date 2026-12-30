@@ -13,7 +13,7 @@ use tauri::Manager;
 use crate::ipc::{self, PickPurpose, RepoState};
 use crate::picker::DialogKind;
 use crate::repository::{Repository, TrackRecord};
-use crate::tablature_state::{self, TabState, MAX_ZOOM, MIN_ZOOM};
+use crate::tablature_state::{self, TabState};
 
 /// The largest tab file that is read.
 pub const MAX_TAB_BYTES: u64 = 8 * 1024 * 1024;
@@ -22,7 +22,6 @@ pub const MAX_TAB_BYTES: u64 = 8 * 1024 * 1024;
 pub struct TabView {
     /// The stored file if the track still lists it, else the first listed one.
     pub active: Option<String>,
-    pub zoom: u32,
     /// File name to the lane chosen for it.
     pub lanes: BTreeMap<String, u32>,
     pub note: Option<String>,
@@ -37,7 +36,6 @@ pub struct LaneChange {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TabChange {
     pub active: Option<String>,
-    pub zoom: Option<u32>,
     pub lane: Option<LaneChange>,
 }
 
@@ -64,7 +62,6 @@ fn view(state: &TabState, listed: &[String], note: Option<String>) -> TabView {
             .filter(|a| listed.contains(a))
             .or_else(|| listed.first())
             .cloned(),
-        zoom: state.zoom,
         lanes: listed
             .iter()
             .filter_map(|n| state.lane(n).map(|l| (n.clone(), l)))
@@ -134,12 +131,6 @@ pub fn do_set_tablature_view(
     if let Some(name) = change.active {
         check_listed(&listed, &name)?;
         state.active = Some(name);
-    }
-    if let Some(zoom) = change.zoom {
-        if !(MIN_ZOOM..=MAX_ZOOM).contains(&zoom) {
-            return Err(format!("zoom must be {MIN_ZOOM} to {MAX_ZOOM}"));
-        }
-        state.zoom = zoom;
     }
     if let Some(c) = change.lane {
         check_listed(&listed, &c.name)?;

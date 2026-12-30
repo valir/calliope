@@ -25,3 +25,4 @@ GUI suite | on 569b8db | orchestrator | 91 of 91; after it only a unit test and 
 tester | round 2 | tester | 4 of 5 fixes PASS; 1 major regression of fix round 1: beside a missing repeat, Shift + click set the point on the wrong pass; 1 test added
 fix round 2 | within half a bar of its start the pass with a time is taken | orchestrator | done, with the tester's cases, which fail without the fix
 report | specs/gui-tablature-sync.report.md | orchestrator | done; player_tab_sync passes on 4f59051
+owner's trial | notes to play light up, a click before the sync says what to do, one zoom for all tabs, file dropdown as wide as the name | orchestrator | done; 1262 UI, 1794 Rust, GUI suite 91 of 91; not seen by the reviewer

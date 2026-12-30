@@ -877,7 +877,7 @@ fn a_cancelled_point_and_library_changes_while_a_job_runs() {
     assert_eq!(all.last(), Some(&SyncEvent::Cancelled));
     assert_eq!(env.saved(), before);
 
-    // A new title and another lane and zoom while it runs: saved, and both kept.
+    // A new title and another lane while it runs, and a key of another version: saved, and all kept.
     let during = env.clone();
     let all = run(
         |sink| do_start_tab_sync(&env.repo, &env.sync, ID, TAB, &events(), false, sink),

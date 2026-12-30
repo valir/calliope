@@ -14,6 +14,8 @@ export const ui = $state({
   settingsTarget: '' as '' | 'stem',
   /** What the Player hides to give the tablature its room, for all tracks. */
   playerHidden: 'none' as PlayerHidden,
+  /** Zoom of the tablatures in percent, for all tracks. */
+  tabZoom: 100,
 });
 
 export function applyEdgeAi(state: EdgeAiState): void {

@@ -52,7 +52,12 @@ pub struct Settings {
     pub tascam_dir: Option<PathBuf>,
     /// What the Player hides.
     pub player_hidden: PlayerHidden,
+    /// Zoom of the tablatures in percent, for all tracks; `None` = never changed.
+    pub tab_zoom: Option<u32>,
 }
+
+pub const MIN_TAB_ZOOM: u32 = 50;
+pub const MAX_TAB_ZOOM: u32 = 200;
 
 /// Longest accepted `edge_ai_url`.
 pub const MAX_EDGE_AI_URL_LEN: usize = 200;
@@ -170,6 +175,21 @@ pub fn load(path: &Path) -> Settings {
                 "calliope: invalid player_hidden in {}: {e}; using default",
                 path.display()
             ),
+        }
+    }
+    match obj.get("tab_zoom") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(v) => {
+            s.tab_zoom = v
+                .as_u64()
+                .and_then(|z| u32::try_from(z).ok())
+                .filter(|z| (MIN_TAB_ZOOM..=MAX_TAB_ZOOM).contains(z));
+            if s.tab_zoom.is_none() {
+                eprintln!(
+                    "calliope: invalid tab_zoom in {}; using default",
+                    path.display()
+                );
+            }
         }
     }
     match obj.get("repository_root") {
@@ -296,6 +316,21 @@ impl SettingsStore {
         Ok(next)
     }
 
+    pub fn set_tab_zoom(&self, zoom: u32) -> std::io::Result<Settings> {
+        if !(MIN_TAB_ZOOM..=MAX_TAB_ZOOM).contains(&zoom) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("zoom must be {MIN_TAB_ZOOM} to {MAX_TAB_ZOOM}"),
+            ));
+        }
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = cur.clone();
+        next.tab_zoom = Some(zoom);
+        save(&self.path, &next)?;
+        *cur = next.clone();
+        Ok(next)
+    }
+
     pub fn set_repository_root(&self, root: Option<PathBuf>) -> std::io::Result<Settings> {
         let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = cur.clone();
@@ -409,7 +444,7 @@ mod tests {
     fn json_shape() {
         assert_eq!(
             serde_json::to_string(&light()).unwrap(),
-            r#"{"theme":"light","repository_root":null,"edge_ai_url":null,"keep_original":false,"last_import_dir":null,"rc5_dir":null,"export_dir":null,"rc5_memory":null,"rc500_dir":null,"rc500_memory":null,"tascam_dir":null,"player_hidden":"none"}"#
+            r#"{"theme":"light","repository_root":null,"edge_ai_url":null,"keep_original":false,"last_import_dir":null,"rc5_dir":null,"export_dir":null,"rc5_memory":null,"rc500_dir":null,"rc500_memory":null,"tascam_dir":null,"player_hidden":"none","tab_zoom":null}"#
         );
         let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert_eq!(s, light());
@@ -706,6 +741,32 @@ mod tests {
             SettingsStore::open(q).get().player_hidden,
             PlayerHidden::All
         );
+    }
+
+    #[test]
+    fn tab_zoom_roundtrip_lenient_and_limited() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        for (text, want) in [
+            ("50", Some(50)),
+            ("200", Some(200)),
+            ("49", None),
+            ("201", None),
+            ("-100", None),
+            ("\"100\"", None),
+            ("null", None),
+        ] {
+            std::fs::write(&p, format!(r#"{{"theme":"light","tab_zoom":{text}}}"#)).unwrap();
+            let s = load(&p);
+            assert_eq!((s.theme, s.tab_zoom), (Theme::Light, want), "{text}");
+        }
+        let q = d.path().join("cfg/s.json");
+        let store = SettingsStore::open(q.clone());
+        assert_eq!(store.get().tab_zoom, None);
+        store.set_tab_zoom(200).unwrap();
+        assert!(store.set_tab_zoom(49).is_err());
+        assert!(store.set_tab_zoom(201).is_err());
+        assert_eq!(SettingsStore::open(q).get().tab_zoom, Some(200));
     }
 
     #[test]

@@ -387,13 +387,12 @@ mod tests {
         StoredSync::new(read_tab_id(dir, TAB).unwrap(), audio, view)
     }
 
-    /// A track whose tab is synced, with a lane and a zoom.
+    /// A track whose tab is synced, with a lane.
     fn synced() -> (tempfile::TempDir, PathBuf, StoredSync) {
         let (d, p) = track();
         let sync = sample(&p);
         let mut st = TabState::default();
         st.active = Some(TAB.into());
-        st.zoom = 90;
         st.set_lane(TAB, 2);
         st.set_sync(TAB, Some(&sync)).unwrap();
         tablature_state::save(&p, &st).unwrap();
@@ -432,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn each_broken_field_gives_none_and_keeps_lane_and_zoom() {
+    fn each_broken_field_gives_none_and_keeps_the_lane() {
         let (_d, p, _) = synced();
         let good = written(&p);
         let broken: &[(&str, Value)] = &[
@@ -503,7 +502,7 @@ mod tests {
             let text: String = sync.to_string().chars().take(300).collect();
             assert_eq!(st.sync(TAB), SyncEntry::None, "{text}");
             assert_eq!(note, None, "{text}");
-            assert_eq!((st.lane(TAB), st.zoom), (Some(2), 90), "{text}");
+            assert_eq!(st.lane(TAB), Some(2), "{text}");
             assert_eq!(st.active.as_deref(), Some(TAB), "{text}");
         }
     }
@@ -621,7 +620,6 @@ mod tests {
         assert_eq!(st.sync(TAB), SyncEntry::Newer);
         assert!(st.set_sync(TAB, Some(&sync)).is_err());
         assert!(st.set_sync(TAB, None).is_err());
-        st.zoom = 150;
         st.set_lane(TAB, 1);
         tablature_state::save(&p, &st).unwrap();
         assert_eq!(
@@ -631,17 +629,14 @@ mod tests {
     }
 
     #[test]
-    fn lane_and_zoom_keep_the_sync_byte_for_byte() {
+    fn a_lane_keeps_the_sync_byte_for_byte() {
         let (_d, p, sync) = synced();
         let before = fs::read_to_string(p.join(TABLATURE_FILE)).unwrap();
         let mut st = tablature_state::load(&p).0;
         st.set_lane(TAB, 3);
-        st.zoom = 120;
         tablature_state::save(&p, &st).unwrap();
         let after = fs::read_to_string(p.join(TABLATURE_FILE)).unwrap();
-        let expected = before
-            .replace("\"lane\": 2,", "\"lane\": 3,")
-            .replace("\"zoom\": 90", "\"zoom\": 120");
+        let expected = before.replace("\"lane\": 2,", "\"lane\": 3,");
         assert_ne!(before, after);
         assert_eq!(after, expected);
         assert_eq!(entry(&p), SyncEntry::Stored(Box::new(sync)));

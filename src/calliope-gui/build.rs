@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "cancel_tab_sync",
     "set_tab_point",
     "set_player_hidden",
+    "set_tab_zoom",
     "set_edge_ai_url",
     "set_keep_original",
     "check_edge_ai",

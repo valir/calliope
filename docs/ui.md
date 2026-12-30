@@ -446,8 +446,8 @@
 
   A wheel notch is one row in every window size.
 - (gui-tablatures) **Tablature box.** It takes the space between the header row and the waveform, with a solid
-  border (test id `tab-box`). Its top row (controls 2.75 rem high): the file dropdown, "Add tablature", the lane
-  dropdown (only with more than one lane), `-`, the zoom in percent and `+` (50 to 200 % in steps of 10), the sync
+  border (test id `tab-box`). Its top row (controls 2.75 rem high): the file dropdown (as wide as the name while the row has room, else cut with the full name as title), "Add tablature", the lane
+  dropdown (only with more than one lane), `-`, the zoom in percent and `+` (50 to 200 % in steps of 10, one zoom for all tabs, kept after a restart), the sync
   button (see the gui-tablature-sync bullets), and at
   the right "Hide panels" / "Show panels" and "Hide all" / "Show all". Without a tab the row reads "No tablature
   for this track." with "Browse...". By box width, buttons become icons with the same label and title: "Add
@@ -563,11 +563,12 @@
   (`#38bdf8` dark, `#0284c7` light). It shows what is heard, moves evenly in time from beat to beat, waits at the
   start position during a count-in, stands while paused, waits at the end of a bar that is followed by a part
   not in the tab, and is absent before the first and after the last bar. A point set by hand is a small blue triangle
-  under the bar line. Cursor, tint and triangles lie **under** the row's drawing, so alphaTab's logo stays complete.
+  under the bar line. The notes to play now have a blue box behind them, one for a chord, for as long as they last, whatever the
+  Player's source is (also when the backing track leaves that guitar out). Cursor, tint, boxes and triangles lie **under** the row's drawing, so alphaTab's logo stays complete.
 - (gui-tablature-sync) **Following.** The row being played is on top, also at the end of the tab. The wheel or Page
   Up / Down while it plays stops the following (the button reads "Follow"); `F`, that button, the panel's switch, a
   click on a bar, a new sync or the next Play follows again. Paused, one can always look around.
-- (gui-tablature-sync) **Clicks** on a synced tab (none before): a bar plays from its start, in a repeat the pass
+- (gui-tablature-sync) **Clicks** on a synced tab (before the sync a click only says to press "Sync tab"): a bar plays from its start, in a repeat the pass
   nearest to the present position; a bar that is not in the recording does nothing. **Shift + click** sets "this bar
   starts here" at what is heard, and `D` does it for the bar line nearest to the cursor; without a cursor (before the
   first bar, after the end) `D` does nothing, Shift + click still works. In a repeat with a time for one pass only,

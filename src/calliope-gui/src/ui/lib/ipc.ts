@@ -16,6 +16,8 @@ export interface Settings {
   tascam_dir?: string | null;
   /** What the Player hides. Rust always sends it; optional here so test literals stay valid. */
   player_hidden?: PlayerHidden;
+  /** Zoom of the tablatures in percent, for all tracks; null = never changed. */
+  tab_zoom?: number | null;
 }
 export type PlayerHidden = 'none' | 'panels' | 'all';
 
@@ -157,14 +159,12 @@ export const exportTablature = (id: string, name: string): Promise<string | null
 export interface TabView {
   /** The stored file if the track still lists it, else the first one; null without tabs. */
   active: string | null;
-  zoom: number;
   /** File name to the lane chosen for it. */
   lanes: Record<string, number>;
   note: string | null;
 }
 export interface TabChange {
   active?: string;
-  zoom?: number;
   lane?: { name: string; lane: number };
 }
 export interface AddedTab { root: string; track: TrackRecord; name: string }
@@ -178,6 +178,7 @@ export const addTablature = (id: string): Promise<AddedTab | null> =>
   invoke<AddedTab | null>('add_tablature', { id });
 export const setPlayerHidden = (hidden: PlayerHidden): Promise<Settings> =>
   invoke<Settings>('set_player_hidden', { hidden });
+export const setTabZoom = (zoom: number): Promise<Settings> => invoke<Settings>('set_tab_zoom', { zoom });
 
 // Tab sync: mirrors src/tab_sync_ipc.rs, src/tab_sync_job.rs and `SyncView` in src/tab_sync_store.rs.
 /** Times are whole ms, bars are counted from 0 in played order (`TabEvents.bars`). */

@@ -188,6 +188,11 @@
 .tab-tint {
 	background: color-mix(in srgb, var(--tab-cursor) 16%, transparent);
 }
+.tab-note {
+	border: 2px solid var(--tab-cursor);
+	border-radius: 5px;
+	background: color-mix(in srgb, var(--tab-cursor) 28%, transparent);
+}
 .tab-point {
 	width: 12px;
 	height: 9px;

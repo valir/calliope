@@ -11,7 +11,7 @@ import { resetPlayer } from '$lib/player-state.svelte';
 import { resetExport } from '$lib/export-state.svelte';
 import { resetLoopExport } from '$lib/loop-export.svelte';
 import { lib, resetLibrary, selectTrack } from '$lib/library-state.svelte';
-import { resetTab, tab } from '$lib/tab-state.svelte';
+import { chooseLane, resetTab, tab } from '$lib/tab-state.svelte';
 import { lastTop, pageDown, pageUp, rowsThatFit } from '$lib/tab-paging';
 import { layoutTab, openTab, TabError, type TabLayout } from '$lib/tab-sheet';
 import { PLAYER_FIXTURE_TRACKS } from '$lib/fixture-tracks';
@@ -186,8 +186,9 @@ describe('in the Player', () => {
     calls = [];
     files = {};
     writeFails = null;
-    view = { active: null, zoom: 100, lanes: {}, note: null };
+    view = { active: null, lanes: {}, note: null };
     ui.playerHidden = 'none';
+    ui.tabZoom = 100;
     globalThis.ResizeObserver = class {
       constructor(private callback: ResizeObserverCallback) {}
       observe(el: Element) {
@@ -238,7 +239,7 @@ describe('in the Player', () => {
 
   it('follows the Library when the shown file is updated, removed, and the last one removed', async () => {
     files = { 'a.gp': fixture('band.gp'), 'b.gp': fixture('solo.gp') };
-    view = { active: 'a.gp', zoom: 100, lanes: { 'a.gp': 3 }, note: null };
+    view = { active: 'a.gp', lanes: { 'a.gp': 3 }, note: null };
     await show(track(['a.gp', 'b.gp']));
     await opened('a.gp', 40);
 
@@ -281,11 +282,12 @@ describe('in the Player', () => {
   });
 
   it('says when the choices cannot be written (a read-only track folder), and the tab stays', async () => {
-    files = { 'a.gp': fixture('solo.gp') };
+    files = { 'a.gp': fixture('band.gp') };
     writeFails = 'cannot write tablature.json: Permission denied (os error 13)';
     await show(track(['a.gp']));
-    await opened('a.gp', 24);
+    await opened('a.gp', 40);
     await fireEvent.click(screen.getByTestId('zoom-in'));
+    chooseLane(3);
     await waitFor(() =>
       expect(screen.getByTestId('tab-note').textContent).toBe(`The tablature choices could not be saved: ${writeFails}`),
     );

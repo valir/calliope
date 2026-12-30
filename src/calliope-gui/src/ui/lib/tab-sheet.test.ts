@@ -418,4 +418,24 @@ describe('geometry', () => {
     expect(three).toBeGreaterThan(two);
     expect(layout.xAt(0, -1)).toBe(one);
   });
+
+  it('gives the notes that sound, a chord as one box, none in a rest', async () => {
+    // A quarter, a chord of a quarter, a rest of a quarter, a quarter.
+    const file = await written('1.1.4 (2.1 3.2).4 r.4 5.1.4');
+    const layout = layoutTab(file, 0, 911, 100, true);
+    const at = (part: number) => layout.notesAt(0, part);
+    expect([0, 0.3, 0.6, 0.8, 1].map((part) => at(part).length)).toEqual([1, 1, 0, 1, 0]);
+    expect(at(0.3)).toBe(at(0.4));
+    const [one, chord] = [at(0)[0], at(0.3)[0]];
+    expect(one.x + one.width / 2).toBeCloseTo(layout.xAt(0, 0)!, -1);
+    expect(chord.x).toBeGreaterThan(one.x + one.width);
+    expect(chord.height).toBeGreaterThan(1.5 * one.height);
+    const { y, height } = layout.staff(0)!;
+    for (const box of [one, chord]) {
+      const middle = box.y + box.height / 2;
+      expect(middle).toBeGreaterThan(y - 1);
+      expect(middle).toBeLessThan(y + height + 1);
+    }
+    expect(layout.notesAt(40, 0)).toEqual([]);
+  });
 });

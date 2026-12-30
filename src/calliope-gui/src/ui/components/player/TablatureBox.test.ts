@@ -117,6 +117,7 @@ beforeEach(() => {
   note = null;
   size = { width: 911, height: 620 };
   ui.playerHidden = 'none';
+  ui.tabZoom = 100;
   add = () => null;
   read = (_id, name) => fixture(name);
   mockIPC((cmd, args) => {
@@ -124,16 +125,15 @@ beforeEach(() => {
     calls.push([cmd, a]);
     const id = a.id as string;
     const files = records?.find((t) => t.id === id)?.tablatures ?? [];
-    const view = (): TabView => stored[id] ?? { active: files[0] ?? null, zoom: 100, lanes: {}, note: null };
+    const view = (): TabView => stored[id] ?? { active: files[0] ?? null, lanes: {}, note: null };
     if (cmd === 'get_tablature_view') return view();
     if (cmd === 'set_tablature_view') {
-      const change = a.change as { active?: string; zoom?: number; lane?: { name: string; lane: number } };
+      const change = a.change as { active?: string; lane?: { name: string; lane: number } };
       const v = structuredClone(view());
       if (change.active !== undefined) v.active = change.active;
-      if (change.zoom !== undefined) v.zoom = change.zoom;
       if (change.lane) v.lanes[change.lane.name] = change.lane.lane;
       // With a file of a newer version nothing is kept.
-      if (note) return { active: files[0] ?? null, zoom: 100, lanes: {}, note };
+      if (note) return { active: files[0] ?? null, lanes: {}, note };
       stored[id] = v;
       return v;
     }
@@ -319,7 +319,7 @@ describe('files and lanes', () => {
 
   it('shows the default lane for a stored one that the file does not have', async () => {
     const t = track(1, ['band.gp']);
-    stored[t.id] = { active: 'band.gp', zoom: 100, lanes: { 'band.gp': 9 }, note: null };
+    stored[t.id] = { active: 'band.gp', lanes: { 'band.gp': 9 }, note: null };
     await show([t]);
     await opened('band.gp');
     expect(screen.getByTestId('tab-lane').textContent).toContain('Guitar one');
@@ -327,17 +327,18 @@ describe('files and lanes', () => {
 });
 
 describe('what is remembered', () => {
-  it('restores tab, lane and zoom of each track, and does not parse again after leaving the view', async () => {
+  it('restores tab and lane of each track, keeps one zoom for all, and does not parse again after leaving the view', async () => {
     const one = track(1, ['solo.gp', 'band.gp']);
     const two = track(2, ['band.gp']);
-    stored[one.id] = { active: 'band.gp', zoom: 70, lanes: { 'band.gp': 2 }, note: null };
-    stored[two.id] = { active: 'band.gp', zoom: 130, lanes: { 'band.gp': 3 }, note: null };
+    stored[one.id] = { active: 'band.gp', lanes: { 'band.gp': 2 }, note: null };
+    stored[two.id] = { active: 'band.gp', lanes: { 'band.gp': 3 }, note: null };
     await show([one, two]);
-    for (const [t, zoom, lane] of [[one, '70 %', 'Guitar two'], [two, '130 %', 'Bass'], [one, '70 %', 'Guitar two']] as const) {
+    zoomTab(1);
+    for (const [t, lane] of [[one, 'Guitar two'], [two, 'Bass'], [one, 'Guitar two']] as const) {
       selectTrack(t.id);
       await waitFor(() => expect(tab.trackId).toBe(t.id));
       await opened('band.gp');
-      expect(zoomText()).toBe(zoom);
+      expect(zoomText()).toBe('110 %');
       expect(screen.getByTestId('tab-lane').textContent).toContain(lane);
     }
     const reads = of('read_tablature').length;
@@ -351,7 +352,7 @@ describe('what is remembered', () => {
 
   it('stops zooming at 50 % and 200 %', async () => {
     const t = track(1, ['solo.gp']);
-    stored[t.id] = { active: 'solo.gp', zoom: 60, lanes: {}, note: null };
+    ui.tabZoom = 60;
     await show([t]);
     await opened('solo.gp');
     const button = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
@@ -362,7 +363,7 @@ describe('what is remembered', () => {
     await sleep(0);
     expect(zoomText()).toBe('200 %');
     expect(button('zoom-in').disabled).toBe(true);
-    await waitFor(() => expect(stored[t.id].zoom).toBe(200));
+    await waitFor(() => expect(of('set_tab_zoom').at(-1)).toEqual({ zoom: 200 }));
   });
 
   it('joins the writes that follow at once, writes them soon, and at once when the track changes or the view is left', async () => {
@@ -373,21 +374,22 @@ describe('what is remembered', () => {
     zoomTab(1);
     zoomTab(1);
     chooseLane(3);
-    expect(of('set_tablature_view')).toEqual([]);
+    expect([...of('set_tablature_view'), ...of('set_tab_zoom')]).toEqual([]);
     // Soon: nothing flushes when the window is closed.
     await sleep(150);
-    expect(of('set_tablature_view')).toEqual([{ id: one.id, change: { zoom: 120, lane: { name: 'band.gp', lane: 3 } } }]);
+    expect(of('set_tablature_view')).toEqual([{ id: one.id, change: { lane: { name: 'band.gp', lane: 3 } } }]);
+    expect(of('set_tab_zoom')).toEqual([{ zoom: 120 }]);
 
     await press('zoom-out');
     selectTrack(two.id);
     await sleep(20);
-    expect(of('set_tablature_view')[1]).toEqual({ id: one.id, change: { zoom: 110 } });
+    expect(of('set_tab_zoom')[1]).toEqual({ zoom: 110 });
 
     await opened('solo.gp');
     await press('zoom-in');
     cleanup();
     await sleep(20);
-    expect(of('set_tablature_view')[2]).toEqual({ id: two.id, change: { zoom: 110 } });
+    expect(of('set_tab_zoom')[2]).toEqual({ zoom: 120 });
   });
 
   it('keeps its own choices when tablature.json is newer, and says so', async () => {
@@ -641,6 +643,18 @@ describe('sync', () => {
     await send({ phase: 'done', dropped: 0, view: viewOf(more) });
     return t;
   }
+
+  it('says what to do when a bar is clicked before the sync', async () => {
+    await ready();
+    const row = () => document.querySelector('.tab-row')!;
+    await fireEvent.click(row());
+    await waitFor(() => expect(message()).toContain('Press "Sync tab" first.'));
+    expect(screen.getByTestId('sync-message').getAttribute('role')).not.toBe('alert');
+    await press('tab-sync');
+    await waitFor(() => expect(message()).toBeUndefined());
+    await fireEvent.click(row());
+    expect(message()).toBeUndefined();
+  });
 
   it('starts, shows the progress, and tells the result in the header', async () => {
     const t = await ready();
@@ -946,7 +960,7 @@ describe('the synced tab', () => {
         transport = { ...transport, position_ms: a.position as number, heard_ms: a.position as number };
         return transport;
       }
-      if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'sync.gp', zoom: 100, lanes: {}, note: null };
+      if (cmd === 'get_tablature_view' || cmd === 'set_tablature_view') return { active: 'sync.gp', lanes: {}, note: null };
       if (cmd === 'read_tablature') return read(t.id, a.name as string);
       if (cmd === 'get_tab_sync') return { view: null, note: null, running: null, ...syncs[`${t.id}/${a.name}`] };
       return null;
@@ -1088,6 +1102,25 @@ describe('the synced tab', () => {
     // Play goes back to the cursor.
     await at(start(last), { playing: true });
     expect(tabRows().top).toBe(rowOfPass(last));
+  });
+
+  it('lights the notes to play in the shown lane, for as long as they last', async () => {
+    await open(() => ({}));
+    const boxes = () => [...document.querySelectorAll<HTMLElement>('.tab-note')];
+    let lit = 0;
+    for (const pass of [0, 1, 2]) {
+      for (const part of [0.05, 0.3, 0.55, 0.8]) {
+        await at(start(pass) + 2000 * part, { playing: false });
+        const want = layout().notesAt(drawnOf(pass), part);
+        expect(boxes()).toHaveLength(want.length);
+        boxes().forEach((box, i) => expect(move(box)[0]).toBeCloseTo(want[i].x - 3));
+        lit += want.length;
+      }
+    }
+    expect(lit).toBeGreaterThan(0);
+    // Ahead of the first bar nothing is to be played.
+    await at(0, { playing: false });
+    expect(boxes()).toHaveLength(0);
   });
 
   it('stops following at the wheel while it plays; the button, a click and Play follow again', async () => {

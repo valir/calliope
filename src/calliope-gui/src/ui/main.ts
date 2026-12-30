@@ -15,6 +15,7 @@ async function start(): Promise<void> {
     const settings = await getSettings();
     ui.theme = settings.theme === 'light' ? 'light' : 'dark';
     ui.playerHidden = settings.player_hidden ?? 'none';
+    ui.tabZoom = settings.tab_zoom ?? 100;
   } catch (err) {
     ui.theme = 'dark';
     void frontendLog(`error get_settings: ${String(err)}`);

@@ -42,7 +42,7 @@ class TabSync {
   loaded = $state.raw<{ key: string; view: SyncView | null; note: string | null } | null>(null);
   job = $state.raw<SyncJob | null>(null);
   /** The outcome to tell in the header row; `error` null = the tab was synced, `dropped` points not kept. */
-  result = $state.raw<{ key: string; error: string | null; dropped?: number } | null>(null);
+  result = $state.raw<{ key: string; error: string | null; dropped?: number; hint?: string } | null>(null);
   /** The tab follows the music. */
   following = $state(true);
   /** Counts up when the row of the cursor has to go to the top, also without another row. */
@@ -122,6 +122,8 @@ export function keyText(view: SyncView): string | null {
   return `The tab is written ${n} ${n === 1 ? 'semitone' : 'semitones'} ${view.key > 0 ? 'higher' : 'lower'} than the recording.`;
 }
 
+export const SYNC_FIRST = 'Press "Sync tab" first. Then the notes light up as they are played, and a click on a bar plays from there.';
+
 export const WEAK_TEXT = 'Few instruments to compare: check it by ear.';
 
 function droppedText(n: number): string {
@@ -133,11 +135,19 @@ export function syncMessage(): { text: string; error: boolean } | null {
   const result = tabSync.result;
   if (!result || result.key !== shownKey()) return null;
   if (result.error !== null) return { text: result.error, error: true };
+  if (result.hint) return { text: result.hint, error: false };
   const view = syncView();
   if (!view) return null;
   const dropped = result.dropped ? droppedText(result.dropped) : null;
   const text = [syncedText(view), keyText(view), view.weak ? WEAK_TEXT : null, dropped].filter(Boolean).join(' ');
   return { text, error: false };
+}
+
+/** A click on a tab that is not synced: says what is missing, for nothing else happens. */
+export function hintSync(): void {
+  const key = shownKey();
+  if (!key || !syncReady() || syncView() || tabSync.job?.key === key) return;
+  tabSync.result = { key, error: null, hint: syncBlocked() ?? SYNC_FIRST };
 }
 
 export const dismissSyncMessage = (): void => void (tabSync.result = null);

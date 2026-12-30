@@ -12,6 +12,7 @@
     "allow-read-tablature", "allow-get-tablature-view", "allow-set-tablature-view", "allow-add-tablature", "allow-get-tab-sync", "allow-start-tab-sync",
     "allow-cancel-tab-sync", "allow-set-tab-point",
     "allow-set-player-hidden",
+    "allow-set-tab-zoom",
     "allow-set-edge-ai-url",
     "allow-set-keep-original",
     "allow-check-edge-ai",

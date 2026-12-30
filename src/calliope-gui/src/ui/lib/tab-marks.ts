@@ -1,11 +1,13 @@
-// What lies under the rows of a synced tab (gui-tablature-sync plan 2.9): the cursor, the tint of its bar and
+// What lies under the rows of a synced tab (gui-tablature-sync plan 2.9): the cursor, the notes to play, the tint of its bar and
 // the marks of the points set by hand. Each row gets one layer, before its picture, so that nothing is drawn
 // over alphaTab's logo. Plain DOM: the cursor moves in every frame, without a Svelte update.
-import type { TabLayout } from './tab-sheet';
+import type { TabBox, TabLayout } from './tab-sheet';
 
 /** Half of the cursor's width and of a point's mark, in px (app.css). */
 const CURSOR_HALF = 1.5;
 const POINT_HALF = 6;
+/** How far the light of a note reaches out of its fret numbers, in px. */
+const NOTE_PAD = 3;
 
 function element(className: string): HTMLDivElement {
   const div = document.createElement('div');
@@ -25,6 +27,8 @@ function layerOf(row: Element): Element {
 export class TabMarks {
   private line = element('tab-cursor');
   private tint = element('tab-tint');
+  private lit: readonly TabBox[] = [];
+  private lights: HTMLDivElement[] = [];
 
   /** Takes everything away. */
   clear(rows: Element): void {
@@ -60,6 +64,7 @@ export class TabMarks {
     if (!row || x === null || !staff || !box) {
       this.line.remove();
       this.tint.remove();
+      this.light(null, []);
       return;
     }
     const layer = layerOf(row);
@@ -70,5 +75,21 @@ export class TabMarks {
       layer.append(this.tint, this.line);
     }
     this.line.style.transform = `translate(${x - CURSOR_HALF}px, ${staff.y}px)`;
+    this.light(layer, layout!.notesAt(bar, part));
+  }
+
+  /** Lights the beats in `boxes`; the DOM is written only when they are others, or in another layer. */
+  private light(layer: Element | null, boxes: readonly TabBox[]): void {
+    if (boxes === this.lit && (this.lights.length === 0 || this.lights[0].parentElement === layer)) return;
+    for (const light of this.lights) light.remove();
+    this.lit = boxes;
+    this.lights = boxes.map((box) => {
+      const light = element('tab-note');
+      light.style.transform = `translate(${box.x - NOTE_PAD}px, ${box.y - NOTE_PAD}px)`;
+      light.style.width = `${box.width + 2 * NOTE_PAD}px`;
+      light.style.height = `${box.height + 2 * NOTE_PAD}px`;
+      return light;
+    });
+    layer?.append(...this.lights);
   }
 }

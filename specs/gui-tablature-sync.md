@@ -80,8 +80,10 @@ Eight of the owner's tabs (full band, `.gp`) against the stems of the same songs
 
 1. **Sync tab** is a button on the top row of the tablature view, after the zoom. It shows progress and can be
    cancelled. Playback goes on meanwhile.
-2. **Before syncing** the tab has no cursor and is moved by hand. It never pretends to follow.
-3. **After syncing** a cursor follows the playback position, at every speed, in loops, and after a jump.
+2. **Before syncing** the tab has no cursor and is moved by hand. It never pretends to follow. A click on it says to
+   press Sync tab (owner's trial, 2026-12-30).
+3. **After syncing** a cursor follows the playback position, at every speed, in loops, and after a jump. The notes to
+   play now light up in the shown lane, also when the source being played leaves them out (owner, 2026-12-30).
 4. **Rows move ahead of the player:** the row being played is at the top, the next ones below it. When it ends,
    the next row moves up.
 5. **Click a bar** to move the playback there.

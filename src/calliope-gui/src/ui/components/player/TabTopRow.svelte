@@ -2,6 +2,7 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button/index.js';
   import * as Select from '$lib/components/ui/select/index.js';
+  import { ui } from '$lib/app-state.svelte';
   import { lib } from '$lib/library-state.svelte';
   import { blurClosedDropdown } from '$lib/player-keys';
   import { MAX_ZOOM, MIN_ZOOM } from '$lib/tab-paging';
@@ -18,7 +19,11 @@
   const lane = $derived(shownLane());
   const laneName = $derived(lanes.find((l) => l.index === lane)?.name ?? '');
 
-  const trigger = 'h-[2.75rem]! w-auto max-w-64 min-w-28 flex-1 gap-1 @max-[50rem]:min-w-24';
+  const trigger = 'h-[2.75rem]! w-auto min-w-28 gap-1 @max-[50rem]:min-w-24';
+  // As wide as the name, and most of the room that is left when that is too little. The basis stays 0: with the
+  // name's own width a long one would wrap the row.
+  const fileTrigger = `${trigger} max-w-max flex-[3_1_0%]`;
+  const laneTrigger = `${trigger} max-w-64 flex-1`;
   const square = 'h-[2.75rem] w-11 px-0 text-lg';
 </script>
 
@@ -45,7 +50,7 @@
     {@render add('Browse...', 'browse', false)}
   {:else if tab.trackId}
     <Select.Root type="single" onOpenChange={blurClosedDropdown} value={name} items={tab.files.map((f) => ({ value: f, label: f }))} onValueChange={(v) => { if (v) chooseTab(v); }}>
-      <Select.Trigger aria-label="Tablature file" title={name} class={trigger} data-testid="tab-select">
+      <Select.Trigger aria-label="Tablature file" title={name} class={fileTrigger} data-testid="tab-select">
         <span class="min-w-0 truncate">{name}</span>
       </Select.Trigger>
       <Select.Content>
@@ -57,7 +62,7 @@
     {@render add('Add tablature', 'tab-add', true)}
     {#if lanes.length > 1}
       <Select.Root type="single" onOpenChange={blurClosedDropdown} value={String(lane)} items={lanes.map((l) => ({ value: String(l.index), label: l.name }))} onValueChange={(v) => { if (v) chooseLane(Number(v)); }}>
-        <Select.Trigger aria-label="Lane" title={laneName} class={trigger} data-testid="tab-lane">
+        <Select.Trigger aria-label="Lane" title={laneName} class={laneTrigger} data-testid="tab-lane">
           <span class="min-w-0 truncate">{laneName}</span>
         </Select.Trigger>
         <Select.Content>
@@ -70,10 +75,10 @@
     <div class="hidden h-0 basis-full @max-[26rem]:block"></div>
     <div class="flex shrink-0 items-center">
       <Button variant="outline" class={square} aria-label="Zoom out" title="Zoom out" data-testid="zoom-out"
-        disabled={!tab.ready || tab.zoom <= MIN_ZOOM} onclick={() => zoomTab(-1)}>-</Button>
-      <span class="w-[3.4rem] text-center text-base tabular-nums" data-testid="tab-zoom">{tab.zoom} %</span>
+        disabled={!tab.ready || ui.tabZoom <= MIN_ZOOM} onclick={() => zoomTab(-1)}>-</Button>
+      <span class="w-[3.4rem] text-center text-base tabular-nums" data-testid="tab-zoom">{ui.tabZoom} %</span>
       <Button variant="outline" class={square} aria-label="Zoom in" title="Zoom in" data-testid="zoom-in"
-        disabled={!tab.ready || tab.zoom >= MAX_ZOOM} onclick={() => zoomTab(1)}>+</Button>
+        disabled={!tab.ready || ui.tabZoom >= MAX_ZOOM} onclick={() => zoomTab(1)}>+</Button>
     </div>
     <SyncButton />
   {/if}

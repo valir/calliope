@@ -2791,10 +2791,17 @@ fn choose_entry(app: &App, wid: &str, name: &str, steps: usize) {
 
 /// Waits until `tablature.json` of the track satisfies `ok`.
 fn wait_tablature_json(dirs: &Dirs, ok: impl Fn(&Value) -> bool) -> Value {
-    let path = dirs.track_dir(PL_PRACTICE).join("tablature.json");
+    wait_file(&dirs.track_dir(PL_PRACTICE).join("tablature.json"), ok)
+}
+
+fn wait_settings(dirs: &Dirs, ok: impl Fn(&Value) -> bool) -> Value {
+    wait_file(&dirs.app_config().join("settings.json"), ok)
+}
+
+fn wait_file(path: &std::path::Path, ok: impl Fn(&Value) -> bool) -> Value {
     let end = Instant::now() + secs(5);
     loop {
-        if let Some(v) = std::fs::read(&path)
+        if let Some(v) = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         {
@@ -2802,7 +2809,7 @@ fn wait_tablature_json(dirs: &Dirs, ok: impl Fn(&Value) -> bool) -> Value {
                 return v;
             }
         }
-        assert!(Instant::now() < end, "tablature.json: not as expected");
+        assert!(Instant::now() < end, "{}: not as expected", path.display());
         ms(100);
     }
 }
@@ -3106,9 +3113,8 @@ fn player_tablature() {
     let worked = began.elapsed();
     assert_eq!(app.count("player pause"), pauses, "playback paused");
     player_key(&mut app, &wid, "space", "Space", "player pause");
-    wait_tablature_json(&dirs, |v| {
-        v["tabs"]["band.gp"]["lane"] == 1 && v["zoom"] == 110
-    });
+    wait_tablature_json(&dirs, |v| v["tabs"]["band.gp"]["lane"] == 1);
+    wait_settings(&dirs, |v| v["tab_zoom"] == 110);
     let heard = since(&app, &cap, start);
     let t0 = tone_start_ms(&heard, rate, 330.0).expect("the backing starts");
     let w = (rate / 100.0) as usize;
@@ -3144,9 +3150,9 @@ fn player_tablature() {
 
     // 5. Restart, in the light theme: tab, lane, zoom and the hide state are back.
     app.key(&wid, "minus");
-    wait_tablature_json(&dirs, |v| v["zoom"] == 100);
+    wait_settings(&dirs, |v| v["tab_zoom"] == 100);
     app.key(&wid, "minus");
-    wait_tablature_json(&dirs, |v| v["zoom"] == 90);
+    wait_settings(&dirs, |v| v["tab_zoom"] == 90);
     app.close_gracefully(&wid);
     app.wait_exit(secs(5));
     finish(&app);
