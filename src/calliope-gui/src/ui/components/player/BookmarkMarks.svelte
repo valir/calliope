@@ -21,6 +21,8 @@
 
   /** The pointer on a triangle; `moved` once it is a drag. */
   let press = $state<{ n: number; x0: number; ms0: number; ms: number; moved: boolean } | null>(null);
+  /** Where one was dropped, until Rust answers: it does not show at its old place in between. */
+  let dropped = $state.raw<{ n: number; ms: number } | null>(null);
   /** Kept after the drag ends, to swallow the click that follows. */
   let dragged = false;
   let menu = $state<number | null>(null);
@@ -31,7 +33,7 @@
 
   const marks = $derived.by(() => {
     if (width <= 0 || durationMs <= 0) return [];
-    const drawn = bookmarks.flatMap((b) => (b.ms === null ? [] : [{ n: b.n, ms: b.ms }]));
+    const drawn = bookmarks.flatMap((b) => (b.ms === null ? [] : [{ n: b.n, ms: b.n === dropped?.n ? dropped.ms : b.ms }]));
     // In the order of the keys, which decides between equal places: 1 to 9, then 0.
     const rest = drawn.filter((b) => b.n !== drag?.n).sort((a, b) => (a.n || 10) - (b.n || 10));
     const lefts = markSlots(rest.map((b) => tipOf(b.ms)), SIZE, width + 2);
@@ -88,8 +90,14 @@
   }
 
   function onpointerup(): void {
-    if (drag) void setBookmark(drag.n, drag.ms, 'mouse');
+    if (drag) void drop({ n: drag.n, ms: drag.ms });
     press = null;
+  }
+
+  async function drop(to: { n: number; ms: number }): Promise<void> {
+    dropped = to;
+    await setBookmark(to.n, to.ms, 'mouse');
+    if (dropped === to) dropped = null;
   }
 
   function onwindowkeydown(e: KeyboardEvent): void {
@@ -133,7 +141,7 @@
 </div>
 
 {#if drag}
-  <div class="pointer-events-none absolute top-1 left-1 rounded bg-background/90 px-2 py-0.5 text-base" data-testid="bookmark-readout">
+  <div class="pointer-events-none absolute top-[26px] left-1 rounded bg-background/90 px-2 py-0.5 text-base" data-testid="bookmark-readout">
     Bookmark {drag.n}: {formatPosition(drag.ms)}
   </div>
 {/if}

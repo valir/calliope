@@ -3474,6 +3474,9 @@ struct Heard {
     lines: Vec<(f64, usize, Instant)>,
     rate: f64,
     audio: Vec<f32>,
+    /// When the recording began and the capture's frame at that time.
+    began: Instant,
+    offset: f64,
 }
 
 fn frames_of(bytes: usize) -> usize {
@@ -3525,6 +3528,8 @@ impl Recording {
             lines,
             rate,
             audio,
+            began: self.began,
+            offset,
         }
     }
 }
@@ -3544,6 +3549,11 @@ impl Heard {
                     .expect("clicks in the capture")
             })
             .collect()
+    }
+
+    /// The capture's frame at `t`.
+    fn frame_at(&self, t: Instant) -> f64 {
+        self.offset + t.duration_since(self.began).as_secs_f64() * self.rate
     }
 
     fn bars(&self) -> Vec<usize> {
@@ -4128,4 +4138,559 @@ fn synced_review(theme: &str, sweep: bool) {
         app.wait_contains("calliope: tabsync cancelled");
     }
     finish(&app);
+}
+
+// ------------------------------------------------------------------ Bookmarks (gui-player-bookmarks)
+
+/// The triangles once they have settled, from the last `player bookmarks` line: each number with the
+/// window x of the middle of its top, and the tops' y.
+fn bookmark_marks(app: &App) -> (Vec<(u64, i32)>, i32) {
+    ms(800);
+    let l = last_line(app, "player bookmarks marks=");
+    let mut marks: Vec<(u64, i32)> = field(&l, "marks")
+        .split(',')
+        .filter_map(|m| m.split_once(':'))
+        .map(|(n, x)| (n.parse().unwrap(), x.parse().unwrap()))
+        .collect();
+    marks.sort();
+    (marks, field(&l, "y").parse().unwrap())
+}
+
+fn mark_x(marks: &[(u64, i32)], n: u64) -> i32 {
+    marks
+        .iter()
+        .find(|m| m.0 == n)
+        .unwrap_or_else(|| panic!("no mark {n} in {marks:?}"))
+        .1
+}
+
+/// (n, ms) of the bookmarks of a `player.json`.
+fn stored_marks(v: &Value) -> Vec<(u64, f64)> {
+    v["bookmarks"].as_array().map_or_else(Vec::new, |a| {
+        a.iter()
+            .map(|b| (b["n"].as_u64().unwrap(), b["ms"].as_f64().unwrap()))
+            .collect()
+    })
+}
+
+/// Changes `player.json` of the first track while the app is closed.
+fn edit_player(dirs: &Dirs, edit: impl FnOnce(&mut Value)) {
+    let file = dirs.player_json(PL_PRACTICE);
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    edit(&mut v);
+    std::fs::write(file, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+}
+
+fn seed_bookmarks(v: &mut Value, marks: &[(u64, u64)]) {
+    v["bookmarks"] = marks
+        .iter()
+        .map(|&(n, ms)| serde_json::json!({"n": n, "ms": ms}))
+        .collect();
+}
+
+fn open_synced(dirs: &Dirs) -> (App, String) {
+    // A new run writes the capture anew; a recording must not see the last run's length.
+    let _ = std::fs::remove_file(dirs.capture());
+    let (mut app, wid) = start_player(dirs);
+    let mut collapsed = false;
+    pick(&mut app, &wid, &mut collapsed, "sync song", PL_PRACTICE);
+    (app, wid)
+}
+
+fn quit(mut app: App, wid: &str) {
+    app.close_gracefully(wid);
+    app.wait_exit(secs(5));
+    finish(&app);
+}
+
+fn right_click(wid: &str, p: (i32, i32)) {
+    let s = std::process::Command::new("xdotool")
+        .args([
+            "windowactivate",
+            "--sync",
+            wid,
+            "mousemove",
+            "--window",
+            wid,
+        ])
+        .args([&p.0.to_string(), &p.1.to_string(), "click", "3"])
+        .status()
+        .unwrap();
+    assert!(s.success(), "xdotool right click");
+    ms(500);
+}
+
+/// The `calliope: player bookmark set` line of one press of `Ctrl`+digit.
+fn set_key(app: &mut App, wid: &str, n: u64) -> String {
+    player_key(
+        app,
+        wid,
+        &format!("ctrl+{n}"),
+        &format!("Ctrl+{n}"),
+        "calliope: player bookmark set ",
+    )
+}
+
+fn float_field(line: &str, name: &str) -> f64 {
+    field(line, name)
+        .parse()
+        .unwrap_or_else(|_| panic!("{name} in {line}"))
+}
+
+/// Plays from the start and presses `Ctrl`+1, `Ctrl`+2, ... at about `ats` ms. For each press: the
+/// capture's place when the Player took the key, and Rust's `from` and `ms`.
+fn timed_sets(app: &mut App, wid: &str, dirs: &Dirs, ats: &[u64]) -> Vec<(f64, f64, f64)> {
+    player_key(app, wid, "s", "s", "player to-start position=0");
+    ms(300);
+    let mut recording = Recording::start(app, dirs);
+    player_key(app, wid, "space", "Space", "player play");
+    let play = Instant::now();
+    for (i, &at_ms) in ats.iter().enumerate() {
+        let when = play + Duration::from_millis(at_ms);
+        recording.run(dirs, when.saturating_duration_since(Instant::now()));
+        app.key(wid, &format!("ctrl+{}", i + 1));
+    }
+    recording.run(dirs, Duration::from_millis(700));
+    player_key(app, wid, "space", "Space", "player pause");
+    let heard = recording.end(app, dirs);
+    // The recording clicks on every bar line; its first bar starts after a lead-in.
+    let start = heard.clicks[0] - band_clock()[0] * heard.rate;
+    (1..=ats.len())
+        .map(|n| {
+            let timed = app.timed_lines();
+            let find = |what: &str| {
+                timed
+                    .iter()
+                    .find(|(t, l)| *t >= heard.began && l.contains(what))
+                    .unwrap_or_else(|| panic!("no line with {what}"))
+            };
+            let key = find(&format!("player key=Ctrl+{n}")).0;
+            let set = &find(&format!(" n={n} ms=")).1;
+            (
+                (heard.frame_at(key) - start) * 1000.0 / heard.rate,
+                float_field(set, "from"),
+                float_field(set, "ms"),
+            )
+        })
+        .collect()
+}
+
+/// Bookmarks in the real app with a capture of what is played: the keys while playing (with and
+/// without a tempo), move and delete, a restart, the mouse, `Ctrl`+0, a French keyboard, no gap in
+/// the sound, and pictures (`target/gui-shots/bookmarks-*.png`) to be looked at. The measured
+/// numbers go to `target/gui-shots/bookmarks.txt`.
+#[test]
+#[ignore]
+fn player_bookmarks() {
+    if !ready() || !have("setxkbmap") {
+        return;
+    }
+    let dirs = sync_dirs("player_bookmarks");
+    set_theme(&dirs, "dark");
+    let original = std::fs::read(dirs.player_json(PL_PRACTICE)).unwrap();
+    // Its own X server: the keyboard layout is changed.
+    let _display = BigDisplay::start(&dirs);
+    let mut report = Vec::new();
+    let ats = [4040, 6040, 7540, 9040, 11040];
+
+    // 1. A `player.json` from before this feature: no note, no triangle. Then the keys while playing.
+    let (mut app, wid) = open_synced(&dirs);
+    assert_eq!(app.count("player bookmarks marks="), 0);
+    assert_eq!(app.count("player state error"), 0);
+    shot("bookmarks-old-file");
+    let sets = timed_sets(&mut app, &wid, &dirs, &ats);
+    for &(place, from, at) in &sets {
+        let beat = (place / 500.0).round() * 500.0;
+        assert!(
+            (place - beat).abs() < 200.0,
+            "pressed too near a tie: {place}"
+        );
+        assert!(
+            (at - beat).abs() < 0.01,
+            "heard at {place}, from {from}, set {at}"
+        );
+    }
+    let off: Vec<String> = sets.iter().map(|s| format!("{:.0}", s.1 - s.0)).collect();
+    report.push(format!(
+        "100 %, with a tempo: what Ctrl+digit read minus the capture's place at the key press, ms: {}; all on the nearest beat",
+        off.join(", ")
+    ));
+
+    // `4` while playing: it goes on from that beat, seen by when the next bar's click comes.
+    let target = sets[3].2;
+    let bar = band_clock()
+        .iter()
+        .map(|t| t * 1000.0)
+        .find(|&t| t > target + 100.0)
+        .unwrap();
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    ms(300);
+    let mut recording = Recording::start(&app, &dirs);
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    recording.run(&dirs, secs(2));
+    app.skip_seen();
+    let pressed = Instant::now();
+    app.key(&wid, "4");
+    recording.run(&dirs, secs(3));
+    let (jumped, line) = app
+        .timed_lines()
+        .into_iter()
+        .find(|(t, l)| *t >= pressed && l.contains("player bookmark jump n=4 "))
+        .expect("a jump");
+    assert!(
+        line.ends_with(&format!("n=4 ms={target:.0} via=key")),
+        "{line}"
+    );
+    assert!(
+        !app.timed_lines()
+            .iter()
+            .any(|(t, l)| *t >= pressed && l.contains("player transport playing=false")),
+        "the jump stopped the playback"
+    );
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    let heard = recording.end(&app, &dirs);
+    let jumped = heard.frame_at(jumped);
+    let next = heard
+        .clicks
+        .iter()
+        .find(|&&c| c > jumped)
+        .expect("a click after the jump");
+    let late = (next - jumped) * 1000.0 / heard.rate - (bar - target);
+    assert!(
+        late.abs() <= 150.0,
+        "the bar line after the jump is {late} ms off"
+    );
+    report.push(format!(
+        "jump while playing: the next bar line came {late:.0} ms after its expected time"
+    ));
+    // Paused it stays paused, exactly there.
+    player_key(&mut app, &wid, "4", "4", "player bookmark jump n=4 ");
+    let l = player_key(&mut app, &wid, "space", "Space", "player play position=");
+    assert!((position_of(&l) as f64 - target).abs() <= 1.0, "{l}");
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    quit(app, &wid);
+
+    // The same track without a tempo: within 50 ms of where the key was pressed.
+    std::fs::write(dirs.player_json(PL_PRACTICE), &original).unwrap();
+    edit_player(&dirs, |v| {
+        v.as_object_mut().unwrap().remove("tempo");
+        v.as_object_mut().unwrap().remove("loops");
+        v.as_object_mut().unwrap().remove("current_loop");
+    });
+    let (mut app, wid) = open_synced(&dirs);
+    let sets = timed_sets(&mut app, &wid, &dirs, &ats);
+    let off: Vec<String> = sets.iter().map(|s| format!("{:.0}", s.2 - s.0)).collect();
+    report.push(format!(
+        "100 %, without a tempo: bookmark minus the capture's place at the key press, ms: {}",
+        off.join(", ")
+    ));
+    println!("{}", report.join("\n"));
+    for &(place, from, at) in &sets {
+        assert!((at - from).abs() < 0.01, "{at} {from}");
+        assert!((at - place).abs() <= 50.0, "heard at {place}, set {at}");
+    }
+    player_key(&mut app, &wid, "3", "3", "player bookmark jump n=3 ");
+    let l = player_key(&mut app, &wid, "space", "Space", "player play position=");
+    assert!((position_of(&l) as f64 - sets[2].2).abs() <= 1.0, "{l}");
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    quit(app, &wid);
+
+    // 2. Move and delete.
+    std::fs::write(dirs.player_json(PL_PRACTICE), &original).unwrap();
+    let (mut app, wid) = open_synced(&dirs);
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+    let l = set_key(&mut app, &wid, 3);
+    assert!(l.contains("n=3 ms=5000.000 "), "{l}");
+    let first = mark_x(&bookmark_marks(&app).0, 3);
+    player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+    let l = set_key(&mut app, &wid, 3);
+    assert!(
+        l.contains("n=3 ms=10000.000 ") && l.ends_with("changed=true"),
+        "{l}"
+    );
+    assert!(mark_x(&bookmark_marks(&app).0, 3) > first + 50);
+    let l = set_key(&mut app, &wid, 3);
+    assert!(l.ends_with("changed=false"), "{l}");
+    wait_json(&dirs, PL_PRACTICE, |v| stored_marks(v) == [(3, 10000.0)]);
+    player_key(
+        &mut app,
+        &wid,
+        "ctrl+shift+3",
+        "Ctrl+Shift+3",
+        "calliope: player bookmark delete ",
+    );
+    assert_eq!(bookmark_marks(&app).0, []);
+    wait_json(&dirs, PL_PRACTICE, |v| v.get("bookmarks").is_none());
+    let deletes = app.count("calliope: player bookmark delete ");
+    let jumps = app.count("player bookmark jump ");
+    player_key(&mut app, &wid, "ctrl+shift+3", "Ctrl+Shift+3", "");
+    player_key(&mut app, &wid, "3", "3", "");
+    ms(500);
+    assert_eq!(app.count("calliope: player bookmark delete "), deletes);
+    assert_eq!(app.count("player bookmark jump "), jumps);
+
+    // 3. After a restart they are at the same places.
+    set_key(&mut app, &wid, 2);
+    player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+    set_key(&mut app, &wid, 1);
+    let before = bookmark_marks(&app);
+    quit(app, &wid);
+    let saved = stored_marks(&wait_json(&dirs, PL_PRACTICE, |_| true));
+    assert_eq!(saved, [(1, 15000.0), (2, 10000.0)]);
+    let (app, wid) = open_synced(&dirs);
+    assert_eq!(bookmark_marks(&app), before);
+    assert_eq!(app.count("player state error"), 0);
+    quit(app, &wid);
+    assert_eq!(
+        stored_marks(&wait_json(&dirs, PL_PRACTICE, |_| true)),
+        saved
+    );
+
+    // 4. The mouse. 1 and 2 are one beat apart.
+    edit_player(&dirs, |v| {
+        seed_bookmarks(v, &[(1, 20000), (2, 20500), (5, 40000), (6, 10000)])
+    });
+    let (mut app, wid) = open_synced(&dirs);
+    let (marks, y) = bookmark_marks(&app);
+    let x = |n| mark_x(&marks, n);
+    assert!(x(2) - x(1) >= 24, "the two tops overlap: {marks:?}");
+    for (n, at_ms) in [(1, 20000), (2, 20500)] {
+        app.skip_seen();
+        at(&app, &wid, (x(n), y));
+        app.wait_contains(&format!("player bookmark jump n={n} ms={at_ms} via=mouse"));
+    }
+    let px_per_ms = f64::from(x(5) - x(6)) / 30000.0;
+    let jumps = app.count("player bookmark jump ");
+    app.skip_seen();
+    app.drag(&wid, x(5), x(5) + 150, y, || {});
+    let l = app.wait_contains("calliope: player bookmark set ");
+    let dropped = float_field(&l, "ms");
+    let expected = 40000.0 + 150.0 / px_per_ms;
+    assert!(
+        (dropped - expected).abs() <= 500.0 && dropped % 500.0 == 0.0,
+        "{l}: expected about {expected}"
+    );
+    app.wait_contains("player bookmark set n=5 ");
+    ms(500);
+    assert_eq!(app.count("player bookmark jump "), jumps, "a drag jumped");
+    let moved = mark_x(&bookmark_marks(&app).0, 5);
+    assert!((moved - (x(5) + 150)).abs() <= 8, "{moved}");
+    // The popover's one button, under the triangle.
+    let button = |n| (x(n), y + 42);
+    right_click(&wid, (x(1), y));
+    shot("bookmarks-popover-1");
+    right_click(&wid, (x(2), y));
+    shot("bookmarks-popover-moved-to-2");
+    app.skip_seen();
+    at(&app, &wid, button(2));
+    app.wait_contains("player bookmark delete n=2 via=mouse");
+    assert_eq!(app.count("calliope: player bookmark delete "), 1);
+    right_click(&wid, (x(1), y));
+    app.key(&wid, "Escape");
+    ms(400);
+    player_key(&mut app, &wid, "1", "1", "player bookmark jump n=1 ");
+    assert_eq!(app.count("calliope: player bookmark delete "), 1);
+
+    // 5. `Ctrl`+0 and `0` are bookmark keys, not the web view's zoom.
+    let layout = tab_layout(&app);
+    let six = mark_x(&bookmark_marks(&app).0, 6);
+    set_key(&mut app, &wid, 0);
+    player_key(&mut app, &wid, "0", "0", "player bookmark jump n=0 ");
+    let after = tab_layout(&app);
+    for name in ["width", "box_h", "tab_select", "hide_all"] {
+        assert_eq!(field(&after, name), field(&layout, name), "{name}: {after}");
+    }
+    assert_eq!(mark_x(&bookmark_marks(&app).0, 6), six);
+
+    // 6. A French keyboard: key code 12 is the 3 key, `"` without Shift.
+    keyboard_layout("fr");
+    let l = player_key(
+        &mut app,
+        &wid,
+        "ctrl+12",
+        "Ctrl+3",
+        "calliope: player bookmark set ",
+    );
+    assert!(l.contains(" n=3 "), "{l}");
+    player_key(&mut app, &wid, "12", "3", "player bookmark jump n=3 ");
+    player_key(
+        &mut app,
+        &wid,
+        "ctrl+shift+12",
+        "Ctrl+Shift+3",
+        "player bookmark delete n=3 via=key",
+    );
+    keyboard_layout("us");
+
+    // 7. Setting, moving and deleting while it plays leaves no gap in the sound.
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    ms(300);
+    let start = mark(&app, &dirs.capture());
+    player_key(&mut app, &wid, "space", "Space", "player play");
+    ms(1000);
+    let changed = app.count("changed=true");
+    let began = Instant::now();
+    for i in 0..7 {
+        let n = 7 + i % 3;
+        for keys in ["ctrl+", "ctrl+", "ctrl+shift+"] {
+            app.key(&wid, &format!("{keys}{n}"));
+            // More than a beat, so that the second one moves it.
+            ms(550);
+        }
+    }
+    let work = began.elapsed();
+    ms(700);
+    player_key(&mut app, &wid, "space", "Space", "player pause");
+    assert_eq!(app.count("changed=true") - changed, 21);
+    let audio = since(&app, &dirs.capture(), start);
+    report.push(
+        assert_no_gap(&audio, rate_of(&app), work)
+            .replace(
+                "while syncing",
+                "while setting, moving and deleting (21 times)",
+            )
+            .replace("of sync", "of it"),
+    );
+    quit(app, &wid);
+
+    // 8. Pictures. The sync first, so that the tab has numbers.
+    let (mut app, wid) = open_synced(&dirs);
+    player_key(&mut app, &wid, "h", "h", "player hidden=all via=key");
+    tab_view(&mut app, |_| true);
+    sync_by_button(&mut app, &wid);
+    player_key(&mut app, &wid, "h", "h", "player hidden=none via=key");
+    quit(app, &wid);
+    for theme in ["dark", "light"] {
+        bookmark_pictures(&dirs, theme, &original);
+    }
+
+    println!("{}", report.join("\n"));
+    std::fs::write(
+        repo().join("target/gui-shots/bookmarks.txt"),
+        report.join("\n") + "\n",
+    )
+    .unwrap();
+}
+
+/// The pictures of one theme: the waveform with its triangles, a drag, the popover, the synced tab
+/// with everything hidden at three zooms, the header's texts, the `?` list and ten on one spot.
+fn bookmark_pictures(dirs: &Dirs, theme: &str, original: &[u8]) {
+    let name = |what: &str| format!("bookmarks-{theme}-{what}");
+    set_theme(dirs, theme);
+    std::fs::write(dirs.player_json(PL_PRACTICE), original).unwrap();
+    edit_player(dirs, |v| {
+        let segments = v["tempo"]["segments"].as_array_mut().unwrap();
+        segments.push(serde_json::json!(
+            {"start_ms": 32000, "bpm": 100, "detected_ms": 32000, "metronome": false}
+        ));
+        // 8 and 8.5 s: neighbouring beats on the loop's start; 14 s its end; 32 s a section's start;
+        // 3.5 and 4.5 s: two in one bar of the tab.
+        seed_bookmarks(
+            v,
+            &[
+                (9, 0),
+                (1, 3500),
+                (7, 4500),
+                (2, 8000),
+                (3, 8500),
+                (4, 14000),
+                (8, 20000),
+                (5, 32000),
+                (6, 65500),
+            ],
+        );
+    });
+    let (mut app, wid) = open_synced(dirs);
+    let (marks, y) = bookmark_marks(&app);
+    assert_eq!(marks.len(), 9, "{marks:?}");
+    tab_shot(&app, &wid, &name("waveform"));
+
+    // A drag beyond each edge, ended with Escape: nothing changes.
+    let sets = app.count("calliope: player bookmark set ");
+    let x = mark_x(&marks, 8);
+    for (to, what) in [(300, "drag-left"), (1279, "drag-right")] {
+        app.drag(&wid, x, to, y, || {
+            ms(400);
+            shot(&name(what));
+            // Not `app.key`: `--clearmodifiers` would let go of the mouse button first.
+            let escape = std::process::Command::new("xdotool")
+                .args(["key", "Escape"])
+                .status()
+                .unwrap();
+            assert!(escape.success());
+            ms(200);
+        });
+    }
+    ms(400);
+    assert_eq!(app.count("calliope: player bookmark set "), sets);
+    assert_eq!(bookmark_marks(&app).0, marks);
+    right_click(&wid, (mark_x(&marks, 3), y));
+    shot(&name("popover"));
+    app.key(&wid, "Escape");
+    ms(300);
+
+    // Everything hidden: the numbers on the tab, paused in the bar with two of them.
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+    player_key(&mut app, &wid, "h", "h", "player hidden=all via=key");
+    tab_view(&mut app, |l| field(l, "zoom") == "100");
+    tab_shot(&app, &wid, &name("tab-100"));
+    for (key, times, zoom) in [
+        ("minus", 5, "50"),
+        ("plus", 15, "200"),
+        ("minus", 10, "100"),
+    ] {
+        app.skip_seen();
+        for _ in 0..times {
+            app.key(&wid, key);
+            ms(100);
+        }
+        tab_view(&mut app, |l| field(l, "zoom") == zoom);
+        if zoom != "100" {
+            tab_shot(&app, &wid, &name(&format!("tab-{zoom}")));
+        }
+    }
+    // Without a waveform the header says what happened.
+    set_key(&mut app, &wid, 5);
+    ms(300);
+    tab_shot(&app, &wid, &name("note-moved"));
+    player_key(
+        &mut app,
+        &wid,
+        "ctrl+shift+5",
+        "Ctrl+Shift+5",
+        "player bookmark delete n=5 ",
+    );
+    ms(300);
+    tab_shot(&app, &wid, &name("note-deleted"));
+    player_key(&mut app, &wid, "h", "h", "player hidden=none via=key");
+
+    size(&wid, 1024, 640);
+    player_key(&mut app, &wid, "question", "?", "");
+    ms(600);
+    shot(&name("keys-1024x640"));
+    app.key(&wid, "Escape");
+    ms(300);
+    size(&wid, 1280, 800);
+
+    // Ten on one spot, set by their keys.
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    for _ in 0..4 {
+        player_key(&mut app, &wid, "period", ".", "player skip delta=5000");
+    }
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 0] {
+        set_key(&mut app, &wid, n);
+    }
+    let (marks, _) = bookmark_marks(&app);
+    let mut xs: Vec<i32> = marks.iter().map(|m| m.1).collect();
+    xs.sort();
+    assert_eq!(xs.len(), 10);
+    assert!(xs.windows(2).all(|w| w[1] - w[0] >= 24), "{xs:?}");
+    tab_shot(&app, &wid, &name("ten"));
+    player_key(&mut app, &wid, "h", "h", "player hidden=all via=key");
+    tab_view(&mut app, |_| true);
+    tab_shot(&app, &wid, &name("ten-tab"));
+    player_key(&mut app, &wid, "h", "h", "player hidden=none via=key");
+    quit(app, &wid);
 }

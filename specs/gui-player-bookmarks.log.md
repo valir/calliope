@@ -9,3 +9,4 @@ task 6 | state, keys and messages in the frontend | implementer (sonnet) | done
 task 10 | docs/ui.md | local (qwen4) | done
 task 7 | triangles on the waveform | implementer (sonnet) | done; a leaning mark keeps straight sides below its number
 task 8 | numbers on the synced tab | implementer (sonnet) | done; 2 px between two boxes (its style is in the commit of task 7)
+task 9 | the whole thing in the real app | implementer (sonnet) | done; a drop no longer shows the old place, equal places in one order; the orchestrator moved the drag readout below the triangles

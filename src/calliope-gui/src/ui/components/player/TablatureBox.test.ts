@@ -1332,6 +1332,14 @@ describe('the synced tab', () => {
     expectApart();
   });
 
+  it('puts numbers on one place in the order of the keys, 1 to 9, 0, as on the waveform', async () => {
+    await open(() => ({}), 911, 620);
+    const ms = start(1) + 100;
+    await bookmark([0, ms], [1, ms], [9, ms]);
+    const fromLeft = numbers().sort((a, b) => move(a)[0] - move(b)[0]);
+    expect(fromLeft.map((e) => e.textContent)).toEqual(['1', '9', '0']);
+  });
+
   it('shows a repeat on the drawn bar, and the tooltip tells the pass', async () => {
     await open(() => ({}));
     const { first, second } = repeat();

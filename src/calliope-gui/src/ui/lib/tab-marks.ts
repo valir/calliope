@@ -72,7 +72,8 @@ export class TabMarks {
     const scale = zoom / 100;
     const size = Math.min(28, Math.max(12, Math.round(BOOKMARK_SIZE * scale)));
     const slot = size + BOOKMARK_GAP;
-    const inOrder = [...items].sort((a, b) => a.ms - b.ms);
+    // Equal places in the order of the keys, 1 to 9, then 0, as on the waveform.
+    const inOrder = [...items].sort((a, b) => a.ms - b.ms || (a.n || 10) - (b.n || 10));
     [...rows.children].forEach((row, i) => {
       const staff = layout.staff(top + i);
       const here = inOrder.flatMap((item) => {

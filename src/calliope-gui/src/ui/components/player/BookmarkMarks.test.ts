@@ -90,6 +90,20 @@ describe('BookmarkMarks', () => {
     expect(screen.queryByTestId('bookmark-readout')).toBeNull();
   });
 
+  it('a dropped one stays where it was dropped until Rust has answered', async () => {
+    let answer = () => {};
+    vi.mocked(setBookmark).mockReturnValueOnce(new Promise<void>((done) => (answer = done)));
+    const { rerender } = render(BookmarkMarks, { props: { ...base, bookmarks: [mk(3, 5000)] } });
+    await down(3);
+    await move(3, 55);
+    await up(3);
+    expect(tipOf(3)).toBe(at(5500));
+    // Rust snaps to a beat: its place is shown from then on.
+    await rerender({ ...base, bookmarks: [mk(3, 6000)] });
+    answer();
+    await waitFor(() => expect(tipOf(3)).toBe(at(6000)));
+  });
+
   it('the drop stays within the track', async () => {
     render(BookmarkMarks, { props: { ...base, bookmarks: [mk(3, 5000)] } });
     for (const x of [-500, 900]) {
