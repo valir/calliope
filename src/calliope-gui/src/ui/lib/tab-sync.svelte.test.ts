@@ -10,7 +10,7 @@ import { openTab, type TabFile } from './tab-sheet';
 import { resetTab, tab } from './tab-state.svelte';
 import { pl, resetPlayer, transportClock } from './player-state.svelte';
 import {
-  heardMs, loadSync, resetTabSync, setPoint, setPointHere, startSync, syncMessage, syncView, tabSync, undoPoint,
+  heardMs, hintSync, loadSync, resetTabSync, setPoint, setPointHere, startSync, syncMessage, syncView, tabSync, undoPoint,
 } from './tab-sync.svelte';
 
 const [base] = PLAYER_FIXTURE_TRACKS;
@@ -128,6 +128,16 @@ describe('another sync is running', () => {
     job({ phase: 'failed', message: 'The track was changed meanwhile. Sync again.' });
     await sleep();
     expect(syncMessage()?.text).toBe('The track was changed meanwhile. Sync again.');
+  });
+
+  it('goes too when a click has said it', async () => {
+    answer = () => ({ view: null, note: null, running: { id: 'other', name: 'sync.gp', progress: 0.5 } });
+    await loadSync();
+    hintSync();
+    expect(syncMessage()).toEqual({ text: busy.text, error: false });
+    answer = () => stored(null);
+    await vi.waitFor(() => expect(tabSync.job).toBeNull(), { timeout: 2000 });
+    expect(syncMessage()).toBeNull();
   });
 
   it('goes when a job without a channel has ended', async () => {

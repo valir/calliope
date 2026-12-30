@@ -154,7 +154,8 @@ export const dismissSyncMessage = (): void => void (tabSync.result = null);
 
 /** The job that was in the way has ended. */
 function dropBusy(): void {
-  if (tabSync.result?.error === BUSY) tabSync.result = null;
+  // As the error of an action or as the hint of a click.
+  if (tabSync.result?.error === BUSY || tabSync.result?.hint === BUSY) tabSync.result = null;
 }
 
 function hasAudio(): boolean {

@@ -4221,6 +4221,20 @@ fn right_click(wid: &str, p: (i32, i32)) {
 }
 
 /// The `calliope: player bookmark set` line of one press of `Ctrl`+digit.
+/// Holds `keys` down, long enough for the X server to repeat the last one.
+fn hold(wid: &str, keys: &str, time: Duration) {
+    let xdotool = |action: &str| {
+        let s = std::process::Command::new("xdotool")
+            .args(["windowactivate", "--sync", wid, action, keys])
+            .status()
+            .unwrap();
+        assert!(s.success(), "xdotool {action} {keys}");
+    };
+    xdotool("keydown");
+    std::thread::sleep(time);
+    xdotool("keyup");
+}
+
 fn set_key(app: &mut App, wid: &str, n: u64) -> String {
     player_key(
         app,
@@ -4446,6 +4460,28 @@ fn player_bookmarks() {
         stored_marks(&wait_json(&dirs, PL_PRACTICE, |_| true)),
         saved
     );
+
+    // A held key acts once, though the X server repeats it, as a held zoom key shows.
+    let settings = dirs.app_config().join("settings.json");
+    let zoom_before = std::fs::read(&settings).unwrap();
+    let (mut app, wid) = open_synced(&dirs);
+    player_key(&mut app, &wid, "s", "s", "player to-start position=0");
+    for keys in ["ctrl+5", "5", "minus"] {
+        hold(&wid, keys, secs(2));
+    }
+    ms(500);
+    let repeats = app.count("player key=-");
+    assert!(repeats > 3, "no auto-repeat: {repeats}");
+    for once in [
+        "player key=Ctrl+5",
+        "calliope: player bookmark set ",
+        "player key=5",
+        "player bookmark jump n=5 ",
+    ] {
+        assert_eq!(app.count(once), 1, "{once}");
+    }
+    quit(app, &wid);
+    std::fs::write(&settings, zoom_before).unwrap();
 
     // 4. The mouse. 1 and 2 are one beat apart.
     edit_player(&dirs, |v| {

@@ -65,8 +65,9 @@ export interface TabLayout {
   barAt(row: number, x: number): number | null;
   /** `x` at `part` (0 to 1) of a bar's time: from each beat of the shown lane to the next one evenly. */
   xAt(bar: number, part: number): number | null;
-  /** Where the beats sounding at `part` of a bar's time have their fret numbers, one box for each beat, from the row's
-   * top left corner; the same array for the same beats. */
+  /** Where the notes sounding at `part` of a bar's time have their fret numbers, one box for the numbers of each beat,
+   * from the row's top left corner; the same array for the same boxes. A tied note without a number of its own keeps
+   * the one it is held from lit. */
   notesAt(bar: number, part: number): readonly TabBox[];
   /** The strings' lines of a row, `y` from the row's top. */
   staff(row: number): { y: number; height: number } | null;
@@ -408,32 +409,52 @@ export function layoutTab(file: TabFile, lane: number, width: number, zoom: numb
     return bounds && row >= 0 ? { row, x: bounds.x - partials[row].x, width: bounds.w } : null;
   };
 
-  /** The beats with notes of a bar: from tick, to tick, the box around their fret numbers. */
-  const sounding = new Map<number, { from: number; to: number; box: TabBox }[]>();
+  /** The beats with notes of a bar: from tick, to tick, the boxes around the fret numbers they light. */
+  const sounding = new Map<number, { from: number; to: number; boxes: TabBox[] }[]>();
   const beatsOf = (bar: number) => {
     let found = sounding.get(bar);
     if (!found) {
       const partial = partials[rowOfBar(bar)];
-      found = (partial ? (boundsOf(bar)?.bars ?? []) : [])
-        .flatMap((b) => b.beats)
+      const beats = (partial ? (boundsOf(bar)?.bars ?? []) : []).flatMap((b) => b.beats);
+      // A tie inside a bar has no number: its bounds have no size.
+      const numbers = new Map(
+        beats
+          .flatMap((b) => b.notes ?? [])
+          .filter(({ noteHeadBounds: h }) => h.w > 0 && h.h > 0)
+          .map((n) => [n.note, n.noteHeadBounds]),
+      );
+      // One object for each place, so that beats that light the same are told apart from others.
+      const places = new Map<string, TabBox>();
+      const around = (heads: AlphaTab.rendering.Bounds[]): TabBox => {
+        const x = Math.min(...heads.map((h) => h.x));
+        const y = Math.min(...heads.map((h) => h.y));
+        const width = Math.max(...heads.map((h) => h.x + h.w)) - x;
+        const height = Math.max(...heads.map((h) => h.y + h.h)) - y;
+        const key = `${x} ${y} ${width} ${height}`;
+        if (!places.has(key)) places.set(key, { x: x - partial.x, y: y - partial.y, width, height });
+        return places.get(key)!;
+      };
+      found = beats
         .filter((b) => b.notes?.length)
         .map(({ beat, notes }) => {
-          const heads = notes!.map((n) => n.noteHeadBounds);
-          const x = Math.min(...heads.map((n) => n.x));
-          const y = Math.min(...heads.map((n) => n.y));
-          const width = Math.max(...heads.map((n) => n.x + n.w)) - x;
-          const height = Math.max(...heads.map((n) => n.y + n.h)) - y;
+          // By the beat that shows the numbers: held and newly struck notes of a chord light apart.
+          const heads = new Map<AlphaTab.model.Beat, AlphaTab.rendering.Bounds[]>();
+          for (let { note } of notes!) {
+            while (!numbers.has(note) && note.isTieDestination && note.tieOrigin) note = note.tieOrigin;
+            const head = numbers.get(note);
+            if (head) heads.set(note.beat, [...(heads.get(note.beat) ?? []), head]);
+          }
           return {
             from: beat.playbackStart,
             to: beat.playbackStart + beat.playbackDuration,
-            box: { x: x - partial.x, y: y - partial.y, width, height },
+            boxes: [...heads.values()].map(around),
           };
         });
       sounding.set(bar, found);
     }
     return found;
   };
-  let lit: { beats: unknown[]; boxes: TabBox[] } = { beats: [], boxes: [] };
+  let lit: TabBox[] = [];
 
   return {
     rows,
@@ -484,11 +505,11 @@ export function layoutTab(file: TabFile, lane: number, width: number, zoom: numb
     },
     notesAt(bar, part) {
       const tick = part * (score.masterBars[bar]?.calculateDuration() ?? 0);
-      const beats = beatsOf(bar).filter((b) => b.from <= tick && tick < b.to);
-      if (beats.length !== lit.beats.length || beats.some((b, i) => b !== lit.beats[i])) {
-        lit = { beats, boxes: beats.map((b) => b.box) };
-      }
-      return lit.boxes;
+      const boxes = beatsOf(bar)
+        .filter((b) => b.from <= tick && tick < b.to)
+        .flatMap((b) => b.boxes);
+      if (boxes.length !== lit.length || boxes.some((b, i) => b !== lit[i])) lit = boxes;
+      return lit;
     },
     staff(row) {
       if (!rows[row]) return null;

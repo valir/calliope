@@ -438,4 +438,50 @@ describe('geometry', () => {
     }
     expect(layout.notesAt(40, 0)).toEqual([]);
   });
+
+  /** What is lit at `parts` of each bar given. */
+  const litAt = async (tex: string, parts: [bar: number, part: number][]) => {
+    const layout = layoutTab(await written(tex), 0, 911, 100, true);
+    const lit = parts.map(([bar, part]) => layout.notesAt(bar, part));
+    for (const box of lit.flat()) {
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.height).toBeGreaterThan(0);
+    }
+    return lit;
+  };
+
+  it('keeps the number of a tied half note lit', async () => {
+    const [struck, held] = await litAt('3.3.2 -.3.2', [[0, 0], [0, 0.5]]);
+    expect(struck).toHaveLength(1);
+    expect(held).toBe(struck);
+  });
+
+  it('keeps the held note of a chord lit at its number and lights the struck one at its own', async () => {
+    const [chord, mixed, again] = await litAt('(1.1 2.2).4 (-.1 4.2).4 (-.1 -.2).2', [[0, 0], [0, 0.25], [0, 0.5]]);
+    expect(chord).toHaveLength(1);
+    expect(mixed).toHaveLength(2);
+    const [held, struck] = [...mixed].sort((a, b) => a.x - b.x);
+    // The held note is the upper one of the chord, the new one stands to the right of it.
+    expect(held.x).toBeCloseTo(chord[0].x);
+    expect(held.y).toBeCloseTo(chord[0].y);
+    expect(held.height).toBeLessThan(chord[0].height);
+    expect(struck.x).toBeGreaterThan(held.x + held.width);
+    // Both held on.
+    expect(again).toHaveLength(2);
+    expect(again).toContain(held);
+    expect(again).toContain(struck);
+  });
+
+  it('follows a chain of ties back to the drawn number', async () => {
+    const [first, ...rest] = await litAt('5.2.4 -.2.4 -.2.4 -.2.4', [[0, 0], [0, 0.25], [0, 0.5], [0, 0.75]]);
+    expect(first).toHaveLength(1);
+    for (const lit of rest) expect(lit).toBe(first);
+  });
+
+  it('lights the number in parentheses of a tie across a bar line', async () => {
+    const [before, after, on] = await litAt('5.2.1 | -.2.2 -.2.2', [[0, 0], [1, 0], [1, 0.5]]);
+    expect(after).toHaveLength(1);
+    expect(after[0].x).toBeGreaterThan(before[0].x + before[0].width);
+    expect(on).toBe(after);
+  });
 });

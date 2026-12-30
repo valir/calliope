@@ -1113,7 +1113,18 @@ describe('the synced tab', () => {
         await at(start(pass) + 2000 * part, { playing: false });
         const want = layout().notesAt(drawnOf(pass), part);
         expect(boxes()).toHaveLength(want.length);
-        boxes().forEach((box, i) => expect(move(box)[0]).toBeCloseTo(want[i].x - 3));
+        const row = rowOfPass(pass);
+        const staff = layout().staff(row)!;
+        boxes().forEach((box, i) => {
+          const { x, y, width, height } = want[i];
+          const [left, top] = move(box);
+          const size = [parseFloat(box.style.width), parseFloat(box.style.height)];
+          [left, top, ...size].forEach((n, j) => expect(n).toBeCloseTo([x - 3, y - 3, width + 6, height + 6][j]));
+          // On the strings of its row.
+          expect(box.closest('.tab-row')).toBe(rowElement(row));
+          expect(top + size[1] / 2).toBeGreaterThan(staff.y - 1);
+          expect(top + size[1] / 2).toBeLessThan(staff.y + staff.height + 1);
+        });
         lit += want.length;
       }
     }

@@ -566,7 +566,8 @@
   (`#38bdf8` dark, `#0284c7` light). It shows what is heard, moves evenly in time from beat to beat, waits at the
   start position during a count-in, stands while paused, waits at the end of a bar that is followed by a part
   not in the tab, and is absent before the first and after the last bar. A point set by hand is a small blue triangle
-  under the bar line. The notes to play now have a blue box behind them, one for a chord, for as long as they last, whatever the
+  under the bar line. The notes to play now have a blue box behind them, one for a chord, for as long as they sound (a tied
+  note keeps the number it is held from lit; of a chord that is only partly held, the held and the new notes get a box each), whatever the
   Player's source is (also when the backing track leaves that guitar out). Cursor, tint, boxes and triangles lie **under** the row's drawing, so alphaTab's logo stays complete.
 - (gui-tablature-sync) **Following.** The row being played is on top, also at the end of the tab. The wheel or Page
   Up / Down while it plays stops the following (the button reads "Follow"); `F`, that button, the panel's switch, a
@@ -587,4 +588,4 @@
   jumps, drag moves, the right button offers "Delete bookmark N". The triangle wins over a section bar under it; below it the bar can be
   dragged as before. On the synced tab: the number in a violet box above the bar, under the drawing. With everything hidden the header
   row says for 3 s what was set, moved or deleted. A bookmark is a moment of the recording and goes to the nearest beat; when the tempo
-  is changed it takes the nearest new beat.
+  is changed it takes the nearest new beat. A bookmark after the end of a shorter source is not drawn, and its key says so.
