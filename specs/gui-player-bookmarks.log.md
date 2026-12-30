@@ -5,3 +5,4 @@ task 2 | session and command | implementer (sonnet) | done; at 50 % the sound ca
 task 3 | markSlots | local (qwen4) | done; equal to a reference on 100000 random inputs
 task 4 | bookmarkBar | local (qwen4) | done; equal to a reference on 200000 random inputs (two runs worked on it at once by mistake)
 task 5 | bookmarkKey and the ? list | local (qwen4) | done; the orchestrator adapted the count of keys in PlayerView.test.ts
+task 6 | state, keys and messages in the frontend | implementer (sonnet) | done

@@ -953,7 +953,7 @@ describe('the synced tab', () => {
           id: t.id, title: 'T', sources: [{ key: 'backing:backing', label: 'Backing' }], source: 'backing:backing',
           duration_ms: 100000, sample_rate: 44100, peaks: [], mode: 'bpm',
           tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120 }], multi: false }, speed_pct: 100,
-          loops: [], current_loop: null, loop_message: null, transport: { ...idle }, note: null, read_only: false, bpm_detect: null,
+          loops: [], current_loop: null, loop_message: null, transport: { ...idle }, note: null, read_only: false, bpm_detect: null, bookmarks: [],
         } satisfies PlayerSnapshot;
       }
       if (cmd === 'player_jump') {

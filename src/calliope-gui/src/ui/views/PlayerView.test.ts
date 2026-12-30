@@ -140,7 +140,7 @@ describe('Player keyboard shortcuts', () => {
       duration_ms: 20000, sample_rate: 44100, peaks: [], mode: 'bpm',
       tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120 }], multi: false }, speed_pct: 100,
       loops, current_loop: 0, loop_message: null,
-      transport: { ...idle }, note: null, read_only: false, bpm_detect: null,
+      transport: { ...idle }, note: null, read_only: false, bpm_detect: null, bookmarks: [],
     };
     lib.selectedId = practice.id;
     render(PlayerView);
@@ -158,7 +158,7 @@ describe('Player keyboard shortcuts', () => {
         events = a.events as Channel<PlayerEvent>;
         return snap;
       }
-      if (cmd === 'player_loop' || cmd === 'player_tempo') return snap;
+      if (cmd === 'player_loop' || cmd === 'player_tempo' || cmd === 'player_bookmark') return snap;
       if (cmd.startsWith('player_')) return { ...idle };
       if (cmd === 'get_repository') return { root: '/r', is_default: false, status: 'ok' };
       if (cmd === 'list_tracks') return { root: '/r', tracks: [practice], problems: [] };
@@ -170,6 +170,54 @@ describe('Player keyboard shortcuts', () => {
     await fireEvent.keyDown(target, init);
     await flush();
   };
+
+  it('digits act on the bookmarks wherever the focus does not keep them', async () => {
+    await open([complete]);
+    snap.bookmarks = pl.snap!.bookmarks = [{ n: 3, ms: 5000 }];
+    /** True when the Player left the key to the page. */
+    const press = async (target: Element | Window, init: KeyboardEventInit = {}) => {
+      const left = await fireEvent.keyDown(target, { key: '3', code: 'Digit3', ...init });
+      await flush();
+      return left;
+    };
+    const targets = [
+      window, screen.getAllByRole('treeitem')[0], screen.getByTestId('player-waveform'),
+      screen.getByRole('button', { name: 'Prev' }), screen.getByTestId('source-select'), screen.getByRole('slider', { name: 'Position' }),
+    ];
+    for (const target of targets) expect(await press(target)).toBe(false);
+    expect(of('player_jump')).toEqual(targets.map(() => ({ id: practice.id, position: 5000, beat: false })));
+    expect(of('player_play')).toHaveLength(0);
+    expect(of('player_pause')).toHaveLength(0);
+
+    await press(window, { ctrlKey: true });
+    await press(window, { ctrlKey: true, shiftKey: true });
+    expect(of('player_bookmark').map((c) => c.action)).toEqual([{ kind: 'set', n: 3, ms: null }, { kind: 'delete', n: 3 }]);
+    expect(of('frontend_log').map((c) => c.message).filter((m) => String(m).startsWith('player key='))).toEqual([
+      ...targets.map(() => 'player key=3'), 'player key=Ctrl+3', 'player key=Ctrl+Shift+3',
+    ]);
+
+    calls = [];
+    // Auto-repeat acts once: the repeats are taken from the page and do nothing.
+    await press(window);
+    expect(await press(window, { repeat: true })).toBe(false);
+    expect(of('player_jump')).toHaveLength(1);
+
+    calls = [];
+    expect(await press(window, { altKey: true })).toBe(true);
+    expect(await press(screen.getByLabelText('Search tracks'))).toBe(true);
+    await press(window, { key: '?', code: 'Minus', shiftKey: true });
+    const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(await press(dialog)).toBe(true);
+    expect(await press(window)).toBe(true);
+    await press(dialog, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await fireEvent.keyDown(screen.getByTestId('source-select'), { key: 'ArrowDown' });
+    const [option] = await screen.findAllByRole('option');
+    expect(await press(option)).toBe(true);
+    expect(await press(window, { ctrlKey: true })).toBe(true);
+    expect(of('player_jump')).toHaveLength(0);
+    expect(of('player_bookmark')).toHaveLength(0);
+  });
 
   it('a closed event reopens the track at once while the view is shown', async () => {
     await open([complete]);
@@ -286,6 +334,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
 
   let calls: [string, Record<string, unknown>][];
   let synced: boolean;
+  let bookmarks: PlayerSnapshot['bookmarks'];
   const names = () => calls.map((c) => c[0]).filter((c) => /^player_(play|pause|jump|skip|tempo|loop)$/.test(c));
   const actions = (cmd: string) => calls.filter((c) => c[0] === cmd).map((c) => c[1].action);
 
@@ -310,6 +359,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
   beforeEach(() => {
     calls = [];
     synced = false;
+    bookmarks = [];
     resetPlayer();
     resetTab();
     resetTabSync();
@@ -322,7 +372,7 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
         id: practice.id, title: 'T', sources: [{ key: 'backing:backing', label: 'Backing' }, { key: 'stem:guitar', label: 'Guitar' }],
         source: 'backing:backing', duration_ms: 20000, sample_rate: 44100, peaks: new Array(64).fill(0.5), mode: 'bpm',
         tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120 }], multi: false }, speed_pct: 80,
-        loops: [loop], current_loop: 0, loop_message: null, transport: { ...idle }, note: null, read_only: false, bpm_detect: null,
+        loops: [loop], current_loop: 0, loop_message: null, transport: { ...idle }, note: null, read_only: false, bpm_detect: null, bookmarks,
       };
       if (cmd === 'open_player' || cmd === 'player_loop' || cmd === 'player_tempo') return snap;
       if (cmd.startsWith('player_')) return { ...idle };
@@ -503,6 +553,17 @@ describe('Player keys (gui-tablatures plan 2.9), with a tab shown', () => {
     await press('[', document.body, { modifierAltGraph: true });
     await press('[', document.body, { modifierAltGraph: true, ctrlKey: true, altKey: true });
     expect(names()).toEqual(['player_tempo', 'player_tempo']);
+  });
+
+  it('a jump to a bookmark follows the synced tab again', async () => {
+    synced = true;
+    bookmarks = [{ n: 1, ms: 8000 }];
+    await show();
+    await waitFor(() => expect(tabSync.loaded?.view).toBeTruthy());
+    tabSync.following = false;
+    await press('1', document.body, { code: 'Digit1' });
+    await waitFor(() => expect(tabSync.following).toBe(true));
+    expect(names()).toEqual(['player_jump']);
   });
 
   it.each([

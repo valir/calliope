@@ -7,7 +7,8 @@
     attachPlayer, syncSelection, togglePlay, stop, skip, loop, jumpSection, speedStep, speedReset, shownSpeed,
     setTraining, setSectionFlags, targetSection, pl,
   } from '$lib/player-state.svelte';
-  import { blurAfterClick, ownerOf, playerKey, PLAYER_KEYS, type PlayerAction } from '$lib/player-keys';
+  import { deleteBookmark, jumpBookmark, setBookmark } from '$lib/bookmarks.svelte';
+  import { blurAfterClick, bookmarkKey, ownerOf, playerKey, PLAYER_KEYS, type BookmarkKey, type PlayerAction } from '$lib/player-keys';
   import { hidePlayerParts, ui } from '$lib/app-state.svelte';
   import { pageTab, tab, zoomTab } from '$lib/tab-state.svelte';
   import { follow, lookAround, setPointHere, syncView, undoPoint } from '$lib/tab-sync.svelte';
@@ -105,10 +106,24 @@
     }
   }
 
+  function runBookmark({ n, act }: BookmarkKey): void {
+    void frontendLog(`player key=${{ jump: '', set: 'Ctrl+', delete: 'Ctrl+Shift+' }[act]}${n}`);
+    if (act === 'jump') void jumpBookmark(n, 'key');
+    else if (act === 'set') void setBookmark(n, null, 'key');
+    else void deleteBookmark(n, 'key');
+  }
+
   // In the capture phase: dropdowns and the tree handle their keys before the window would see them.
   function onplayerkey(e: KeyboardEvent): void {
     if (e.defaultPrevented || e.isComposing) return;
     const owner = ownerOf(e.target);
+    const bookmark = bookmarkKey(e, owner);
+    if (bookmark) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) runBookmark(bookmark);
+      return;
+    }
     const action = playerKey(e, owner);
     const forTab = action === 'zoom-in' || action === 'zoom-out' || action === 'page-up' || action === 'page-down';
     const forSync = action === 'tab-point' || action === 'tab-undo' || action === 'tab-follow';

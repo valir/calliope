@@ -25,7 +25,7 @@ const snapshot = (id: string, source = 'backing:backing'): PlayerSnapshot => ({
   source, duration_ms: 10000, sample_rate: 44100, peaks: [], mode: 'bpm',
   tempo: { beats_per_bar: 4, segments: [], multi: false }, speed_pct: 100,
   loops: [], current_loop: null, loop_message: null,
-  transport: { ...idle }, note: null, read_only: false, bpm_detect: null,
+  transport: { ...idle }, note: null, read_only: false, bpm_detect: null, bookmarks: [],
 });
 
 type Call = [string, Record<string, unknown>];

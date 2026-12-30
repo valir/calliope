@@ -529,6 +529,8 @@ export interface PlayerSnapshot {
   read_only: boolean;
   /** the running BPM detection, null when none */
   bpm_detect: BpmDetectView | null;
+  /** sorted by `n`; `ms` null = after the end of the loaded recording */
+  bookmarks: { n: number; ms: number | null }[];
 }
 export type DetectPhase = 'checking' | 'uploading' | 'waiting' | 'detecting';
 export interface BpmDetectView {
@@ -584,6 +586,11 @@ export type LoopAction =
   | { kind: 'stop' }
   | { kind: 'training'; on: boolean; start: number; end: number; step: number; repeats: number };
 
+/** `ms` null = what is heard now. */
+export type BookmarkAction =
+  | { kind: 'set'; n: number; ms: number | null }
+  | { kind: 'delete'; n: number };
+
 function playerChannel(onEvent: (e: PlayerEvent) => void): Channel<PlayerEvent> {
   const ch = new Channel<PlayerEvent>();
   ch.onmessage = onEvent;
@@ -620,6 +627,8 @@ export const playerCancelDetect = (id: string): Promise<PlayerSnapshot> =>
   invoke<PlayerSnapshot>('player_cancel_detect', { id });
 export const playerLoop = (id: string, action: LoopAction): Promise<PlayerSnapshot> =>
   invoke<PlayerSnapshot>('player_loop', { id, action });
+export const playerBookmark = (id: string, action: BookmarkAction): Promise<PlayerSnapshot> =>
+  invoke<PlayerSnapshot>('player_bookmark', { id, action });
 
 // Export: mirrors src/export_job.rs and src/export_ipc.rs.
 export type ExportKind = 'rc5' | 'rc500' | 'tascam' | 'mp3' | 'ogg';

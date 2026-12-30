@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import {
   closePlayer, getPlayer, openPlayer, playerLeave, playerLoop, playerNudge, playerPause,
-  playerJump, playerPlay, playerSeek, playerSelectSource, playerSkip, playerTempo, watchPlayer,
+  playerJump, playerPlay, playerBookmark, playerSeek, playerSelectSource, playerSkip, playerTempo, watchPlayer,
 } from './ipc';
 import type { PlayerEvent } from './ipc';
 import { PLAYER_FIXTURE_TRACKS } from './fixture-tracks';
@@ -52,6 +52,19 @@ describe('player ipc wrappers', () => {
     expect(calls[13][1]).toEqual({ id: 't1', action: { kind: 'set', edge: 'start', value: { tick: 32 } } });
     expect(calls[14][1]).toEqual({ id: 't1', action: { kind: 'speed-set', percent: 85 } });
     expect(calls[15][1]).toEqual({ id: 't1', action: { kind: 'training', on: true, start: 70, end: 100, step: 5, repeats: 2 } });
+  });
+
+  it('sends the bookmark actions', async () => {
+    const calls: unknown[] = [];
+    mockIPC((cmd, args) => { calls.push([cmd, args]); return null; });
+    await playerBookmark('t1', { kind: 'set', n: 3, ms: null });
+    await playerBookmark('t1', { kind: 'set', n: 3, ms: 61500 });
+    await playerBookmark('t1', { kind: 'delete', n: 3 });
+    expect(calls).toEqual([
+      ['player_bookmark', { id: 't1', action: { kind: 'set', n: 3, ms: null } }],
+      ['player_bookmark', { id: 't1', action: { kind: 'set', n: 3, ms: 61500 } }],
+      ['player_bookmark', { id: 't1', action: { kind: 'delete', n: 3 } }],
+    ]);
   });
 
   it('types the closed event of a released session', async () => {

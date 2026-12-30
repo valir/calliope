@@ -5,6 +5,7 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import type { Channel } from '@tauri-apps/api/core';
 import PlayerPane from './PlayerPane.svelte';
 import { ui } from '$lib/app-state.svelte';
+import { bm } from '$lib/bookmarks.svelte';
 import { pl, resetPlayer, syncSelection } from '$lib/player-state.svelte';
 import { resetExport } from '$lib/export-state.svelte';
 import { resetLoopExport, tx } from '$lib/loop-export.svelte';
@@ -26,7 +27,7 @@ const snapshot = (over: Partial<PlayerSnapshot> = {}): PlayerSnapshot => ({
   duration_ms: 296000, sample_rate: 44100, peaks: [], mode: 'bpm',
   tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120, metronome: false }], multi: false }, speed_pct: 85,
   loops: [loop1, { ...loop1, id: 'loop-2' }], current_loop: 1, loop_message: null,
-  transport: { ...idle, speed_pct: 85 }, note: null, read_only: false, bpm_detect: null, ...over,
+  transport: { ...idle, speed_pct: 85 }, note: null, read_only: false, bpm_detect: null, bookmarks: [], ...over,
 });
 
 let calls: [string, Record<string, unknown>][];
@@ -213,6 +214,18 @@ describe('messages', () => {
       expect(el.parentElement!.className).toContain(h === 'none' ? 'line-clamp-2' : 'truncate');
       expect(screen.queryByTestId('player-title')).toBeNull();
     });
+  });
+
+  it('a bookmark note is in the header only with everything hidden, unless it is always shown', async () => {
+    await open();
+    const note = { trackId: practice.id, text: 'Bookmark 3 deleted.', error: false, always: false };
+    for (const always of [false, true]) {
+      bm.note = { ...note, always };
+      for (const h of ['none', 'panels', 'all'] as const) {
+        await set(h);
+        expect(texts(), h).toEqual(always || h === 'all' ? [[note.text, 'status']] : []);
+      }
+    }
   });
 
   it('joins several in one line, in order, with the whole text as title', async () => {

@@ -3,6 +3,7 @@ import {
   EDITOR_SUPERSEDED,
   frontendLog,
   openPlayer,
+  playerBookmark,
   playerCancelDetect,
   playerDetectBpm,
   playerLeave,
@@ -16,6 +17,7 @@ import {
   playerJump,
   playerTempo,
   watchPlayer,
+  type BookmarkAction,
   type BpmDetectView,
   type LoopAction,
   type PlayerEvent,
@@ -120,7 +122,11 @@ function resetFields(): void {
   seekGuard = null;
 }
 
+/** For the modules built on this one, which it cannot import. */
+export const resetHooks: (() => void)[] = [];
+
 export function resetPlayer(): void {
+  for (const hook of resetHooks) hook();
   generation++;
   sessionOpen = false;
   key = undefined;
@@ -472,6 +478,12 @@ export async function jumpToBar(ms: number, line: string): Promise<boolean> {
   );
   return done;
 }
+
+export const bookmarkCall = (
+  action: BookmarkAction,
+  logLine: (s: PlayerSnapshot) => string,
+  onError: (message: string) => void,
+): Promise<boolean> => snapshotCall('player_bookmark', (id) => playerBookmark(id, action), logLine, onError);
 
 export async function setBpm(bpm: number): Promise<void> {
   await snapshotCall(

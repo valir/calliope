@@ -25,7 +25,7 @@ const withTempo = (): PlayerSnapshot => ({
   duration_ms: 20000, sample_rate: 44100, peaks: [], mode: 'bpm',
   tempo: { beats_per_bar: 4, segments: [{ start_ms: 0, bpm: 120 }], multi: true }, speed_pct: 100,
   loops: [loop1, { ...loop1, id: 'loop-2' }, loop3], current_loop: 0,
-  loop_message: null, transport: { ...idle, bpm: 120, tempo_index: 0 }, note: null, read_only: false, bpm_detect: null,
+  loop_message: null, transport: { ...idle, bpm: 120, tempo_index: 0 }, note: null, read_only: false, bpm_detect: null, bookmarks: [],
 });
 const timestamps = (): PlayerSnapshot => ({
   ...withTempo(), mode: 'time', tempo: { beats_per_bar: 4, segments: [], multi: false },

@@ -1,5 +1,6 @@
 // The Player's messages, all shown in the header row (gui-tablatures plan 2.8).
 import { ui } from './app-state.svelte';
+import { bm } from './bookmarks.svelte';
 import { loopExportLine } from './loop-export.svelte';
 import { pl } from './player-state.svelte';
 import { tab } from './tab-state.svelte';
@@ -25,6 +26,9 @@ export function playerMessages(): PlayerMessage[] {
   else if (pl.status === 'inactive') add(pl.message, false);
   add(pl.audioError, true);
   add(pl.stateError, true, 'player-state-error');
+  // With the waveform on the screen its triangle tells what was set or deleted.
+  const note = bm.note;
+  if (note && note.trackId === pl.trackId && (note.always || ui.playerHidden === 'all')) add(note.text, note.error, 'bookmark-note');
   add(pl.snap?.note, false, 'player-note');
   const line = loopExportLine();
   if (line) add(line.text, line.error, 'loop-export-line');
