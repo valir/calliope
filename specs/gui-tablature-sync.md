@@ -1,7 +1,7 @@
-# Tablature that follows the recording (draft)
+# Tablature that follows the recording
 
-The trial is done (2026-12-29); build after `gui-tablatures.md`. Asked for by the owner on
-2026-12-29. Needs `gui-tablatures.md`.
+Asked for by the owner on 2026-12-29, trial done the same day, planning asked for on 2026-12-30. Builds on
+`gui-tablatures.md` (branch `spec/gui-tablatures`, not merged yet; the owner has still to try it).
 
 ## Goal
 <!-- One or two sentences: what problem does this solve, and for whom? -->
@@ -72,6 +72,7 @@ Eight of the owner's tabs (full band, `.gp`) against the stems of the same songs
 - **A tab of the solo alone** found its place (146 to 228 s; the owner's loop is 145 to 230 s), but only after trying other tempos: its file says
   120 BPM. The method must try a range of tempos.
 - Not tested: a tab of another version, in another key, or with a missing section.
+- The owner has not yet said whether the clicks in `listen/` land on the bar lines.
 
 ## Requirements (proposed)
 <!-- Numbered, specific, testable. "The CLI must …", "When X happens, …". -->
