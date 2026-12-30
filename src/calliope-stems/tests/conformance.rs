@@ -672,7 +672,8 @@ fn cancel_during_the_upload_stops_it_and_leaves_no_job() {
     wait_until("no job folders", 10, || {
         !s.jobs().exists() || std::fs::read_dir(s.jobs()).unwrap().next().is_none()
     });
-    assert!(!s.client().health().unwrap().busy);
+    // It frees the slot just after the files are gone.
+    wait_until("not busy", 10, || !s.client().health().unwrap().busy);
 }
 
 #[test]
