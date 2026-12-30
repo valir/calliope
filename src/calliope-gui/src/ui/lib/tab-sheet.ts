@@ -414,11 +414,16 @@ export function layoutTab(file: TabFile, lane: number, width: number, zoom: numb
   const beatsOf = (bar: number) => {
     let found = sounding.get(bar);
     if (!found) {
-      const partial = partials[rowOfBar(bar)];
-      const beats = (partial ? (boundsOf(bar)?.bars ?? []) : []).flatMap((b) => b.beats);
-      // A tie inside a bar has no number: its bounds have no size.
+      const row = rowOfBar(bar);
+      const partial = partials[row];
+      const beatsIn = (i: number) => (partial ? (boundsOf(i)?.bars ?? []) : []).flatMap((b) => b.beats);
+      const beats = beatsIn(bar);
+      // A tie has no number unless it opens its bar: its bounds have no size. The number it is held from can be in
+      // an earlier bar of the row.
+      const first = rows[row]?.firstBar ?? bar;
       const numbers = new Map(
-        beats
+        Array.from({ length: bar - first + 1 }, (_, i) => beatsIn(first + i))
+          .flat()
           .flatMap((b) => b.notes ?? [])
           .filter(({ noteHeadBounds: h }) => h.w > 0 && h.h > 0)
           .map((n) => [n.note, n.noteHeadBounds]),

@@ -4220,7 +4220,6 @@ fn right_click(wid: &str, p: (i32, i32)) {
     ms(500);
 }
 
-/// The `calliope: player bookmark set` line of one press of `Ctrl`+digit.
 /// Holds `keys` down, long enough for the X server to repeat the last one.
 fn hold(wid: &str, keys: &str, time: Duration) {
     let xdotool = |action: &str| {
@@ -4235,6 +4234,7 @@ fn hold(wid: &str, keys: &str, time: Duration) {
     xdotool("keyup");
 }
 
+/// The `calliope: player bookmark set` line of one press of `Ctrl`+digit.
 fn set_key(app: &mut App, wid: &str, n: u64) -> String {
     player_key(
         app,

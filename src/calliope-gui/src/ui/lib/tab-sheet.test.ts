@@ -484,4 +484,10 @@ describe('geometry', () => {
     expect(after[0].x).toBeGreaterThan(before[0].x + before[0].width);
     expect(on).toBe(after);
   });
+
+  it('goes back over the bar line when another string is struck before the tie', async () => {
+    const [before, struck, held] = await litAt('5.2.1 | 3.1.4 -.2.2.', [[0, 0], [1, 0], [1, 0.5]]);
+    expect(struck).not.toEqual(before);
+    expect(held).toEqual(before);
+  });
 });

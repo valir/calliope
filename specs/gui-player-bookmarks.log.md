@@ -13,3 +13,5 @@ task 9 | the whole thing in the real app | implementer (sonnet) | done; a drop n
 reviewer | first pass over 8e4d9aa..6d3bd57 | reviewer | changes required: 1 major (tied notes lose their light), 2 minor, 2 nits; none major in the bookmarks
 fix round 1 | tied notes, busy hint, stronger test, held key | implementer (sonnet) | done
 tester | all criteria pass, 11 tests added | tester | done
+reviewer | second pass over the fixes | reviewer | approved; 1 minor, 1 nit
+fix round 2 | a note held from an earlier bar of the row stays lit | orchestrator | done
